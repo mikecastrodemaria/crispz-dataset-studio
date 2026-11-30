@@ -12,6 +12,10 @@ Three sources, chosen per project ("caption_source"):
               Pony) that learnt on tags, not sentences (2026-11-02). An optional
               tag_prefix goes after the trigger word (Pony's "score_9, score_8_up").
 
+The vision model behind "ollama", "both" and "tags" is Ollama by default, or any
+OpenAI-compatible server (Unsloth Studio, LM Studio, llama.cpp, vLLM) when the
+config's ollama block says "api": "openai" (2026-11-29).
+
 Trigger word: prepended to every caption when set ("ohwx woman, ..."), the kohya /
 ai-toolkit convention. Never raises: {ok, caption} or {ok: false, error, caption}
 with the prompt fallback, so a dead Ollama never blocks a run (announced in the log).
@@ -19,6 +23,7 @@ with the prompt fallback, so a dead Ollama never blocks a run (announced in the 
 
 import json
 import base64
+import urllib.error
 import urllib.request
 
 DEFAULT_URL = "http://127.0.0.1:11434"
@@ -66,16 +71,82 @@ def _ollama(url, payload, timeout):
         return json.loads(r.read().decode("utf-8"))
 
 
-def _get_json(url, path, payload=None, timeout=5):
+def _get_json(url, path, payload=None, timeout=5, headers=None):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     full = f"{url.rstrip('/')}{path}"
+    h = dict(headers or {})
     if payload is None:
-        with opener.open(full, timeout=timeout) as r:
+        with opener.open(urllib.request.Request(full, headers=h), timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
-    req = urllib.request.Request(full, data=json.dumps(payload).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"})
+    h["Content-Type"] = "application/json"
+    req = urllib.request.Request(full, data=json.dumps(payload).encode("utf-8"), headers=h)
     with opener.open(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+# -- OpenAI-compatible servers (Unsloth Studio, LM Studio, llama.cpp, vLLM) ---------
+# "api": "openai" in the config's ollama block switches the caption model to
+# /v1/chat/completions (the image as a data URL) with an optional Bearer key.
+DEFAULT_OPENAI_URL = "http://127.0.0.1:8888"       # Unsloth's default port
+
+
+def api_of(cfg):
+    """"openai" or "ollama" (the default, and anything unknown)."""
+    return "openai" if str((cfg or {}).get("api") or "").strip().lower() == "openai" else "ollama"
+
+
+def _openai_base(url):
+    """The server root: 'http://host:8888/v1/' and 'http://host:8888' are the same."""
+    u = (url or DEFAULT_OPENAI_URL).strip().rstrip("/")
+    return u[:-3].rstrip("/") if u.lower().endswith("/v1") else u
+
+
+def _auth(api_key):
+    k = (api_key or "").strip()
+    return {"Authorization": f"Bearer {k}"} if k else {}
+
+
+def openai_models(url=DEFAULT_OPENAI_URL, api_key="", timeout=4):
+    """Every model the server lists (ids). This API does not say which ones see images."""
+    try:
+        j = _get_json(_openai_base(url), "/v1/models", timeout=timeout, headers=_auth(api_key))
+        return [m.get("id") for m in j.get("data", []) if isinstance(m, dict) and m.get("id")]
+    except Exception:
+        return []
+
+
+def _describe_openai(image_path, b64, cfg, prompt, timeout):
+    import mimetypes
+    url = _openai_base(cfg.get("url"))
+    key = cfg.get("api_key") or ""
+    model = cfg.get("model") or ""
+    if not model:
+        models = openai_models(url, key)
+        if not models:
+            return {"ok": False, "error": "OpenAI API: server not reachable, API key refused, "
+                                          "or no model listed"}
+        model = models[0]
+    mime = mimetypes.guess_type(image_path)[0] or "image/png"
+    payload = {"model": model, "stream": False, "messages": [{"role": "user", "content": [
+        {"type": "text", "text": prompt or DESCRIBE},
+        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]}
+    try:
+        j = _get_json(url, "/v1/chat/completions", payload, timeout=timeout, headers=_auth(key))
+    except urllib.error.HTTPError as e:
+        hint = " (check the API key)" if e.code in (401, 403) else ""
+        return {"ok": False, "error": f"OpenAI API: HTTP {e.code}{hint}"}
+    except Exception as e:
+        return {"ok": False, "error": f"OpenAI API: {type(e).__name__}: {e}"}
+    try:
+        content = j["choices"][0]["message"].get("content")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        content = ""
+    if isinstance(content, list):                  # content parts instead of a string
+        content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
+    text = " ".join(_strip_thinking(content or "").split())
+    if not text:
+        return {"ok": False, "error": f"OpenAI API ({model}): empty answer"}
+    return {"ok": True, "caption": text, "model": model}
 
 
 def ollama_models(url=DEFAULT_URL, timeout=4):
@@ -118,7 +189,16 @@ def ollama_vision_models(url=DEFAULT_URL, timeout=4, show=None):
 
 def describe(image_path, cfg, timeout=180, prompt=None):
     """Ollama vision description of one image. cfg = {"url", "model", "keep_alive"}.
-    prompt: another question for the same model (ds_quality's artifact check)."""
+    prompt: another question for the same model (ds_quality's artifact check).
+    With cfg["api"] == "openai" the same question goes to an OpenAI-compatible server
+    (cfg["api_key"] as the Bearer key); keep_alive does not exist there."""
+    if api_of(cfg) == "openai":
+        try:
+            with open(image_path, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("ascii")
+        except OSError as e:
+            return {"ok": False, "error": f"cannot read {image_path}: {e}"}
+        return _describe_openai(image_path, b64, cfg, prompt, timeout)
     url = (cfg or {}).get("url") or DEFAULT_URL
     model = (cfg or {}).get("model") or ""
     if not model:

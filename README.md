@@ -22,6 +22,11 @@
    engine's setting, or `fast` of the edit op (Lightning 8 / 4 steps with the edit
    LoRA, auto, off); Steps and Guidance empty = the engine's defaults.
 4. Captions: the prompt line (trigger word first), a local Ollama vision model, or both.
+   The vision model can also come from an OpenAI-compatible server (Unsloth Studio,
+   LM Studio, llama.cpp, vLLM): Settings, "Caption model", API "OpenAI-compatible", the
+   server URL (Unsloth: `http://127.0.0.1:8888`) and its API key (`sk-unsloth-...`).
+   That API does not say which models see images: pick a vision model yourself. Unlike
+   Ollama (`keep_alive` 0), such a server keeps its model in VRAM next to the engine.
 5. Review the grid: reject, restore, re-roll a card, pick another try, edit a caption.
 6. Export the `001.png` + `001.txt` pairs (kohya, ai-toolkit, OneTrainer), long side
    1024 / 1536 / 2048, PNG or JPG, to the output folder of Settings with the crispz

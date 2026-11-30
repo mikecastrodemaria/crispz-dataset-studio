@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Captions and the artifact check can use an OpenAI-compatible server (Unsloth Studio,
+  LM Studio, llama.cpp, vLLM) instead of Ollama: Settings, "Caption model", API
+  "OpenAI-compatible", URL and API key.
+
 ## 0.2.0 (2026-11-28)
 
 From a finished dataset to a trained, scored LoRA, hands off.
