@@ -91,6 +91,26 @@ def test_engines_and_config_round_trip(studio, tmp_path):
     assert not r["ok"]
 
 
+def test_models_of_an_openai_compatible_server(studio):
+    from test_project import FakeOpenAI
+    r = post(studio, "ollama_models")                 # Ollama, unreachable in the tests
+    assert r["ok"] and r["models"] == [] and "api" not in r
+    o = FakeOpenAI("x")
+    cfg = post(studio, "config_get")["config"]
+    cfg["ollama"] = {"api": "openai", "url": o.url, "api_key": "sk-test", "model": ""}
+    assert post(studio, "config_set", {"config": cfg})["ok"]
+    r = post(studio, "ollama_models")
+    assert r["api"] == "openai" and r["models"] == ["gemma-vision", "other"]
+    assert "can see images" in r["message"]
+    cfg["ollama"]["api_key"] = ""
+    post(studio, "config_set", {"config": cfg})
+    r = post(studio, "ollama_models")
+    assert r["models"] == [] and "API key refused" in r["message"]
+    o.srv.shutdown()
+    st, _, body = get(studio, "/")
+    assert b'id="olApi"' in body and b'id="olKey"' in body
+
+
 def test_project_flow_over_http(studio):
     r = post(studio, "project_new", {"name": "http test"})
     assert r["ok"] and r["project"]["name"] == "http-test" and r["project"]["engine"] == "fake"

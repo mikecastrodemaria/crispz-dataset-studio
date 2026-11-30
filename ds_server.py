@@ -248,7 +248,17 @@ class Studio:
     def op_ollama_models(self, data):
         """The VISION models only (Ollama's own capability flag): the captioner has to
         look at the card. `all` = true lists every installed model for reference."""
-        url = (self.config.get("ollama") or {}).get("url") or ds_captions.DEFAULT_URL
+        ol = self.config.get("ollama") or {}
+        if ds_captions.api_of(ol) == "openai":
+            # An OpenAI-compatible server (Unsloth, LM Studio...): /v1/models has no
+            # vision flag, so every model is listed and the choice is the user's.
+            allm = ds_captions.openai_models(ol.get("url") or ds_captions.DEFAULT_OPENAI_URL,
+                                             ol.get("api_key") or "")
+            return {"models": allm, "installed": len(allm), "api": "openai",
+                    "message": (f"{len(allm)} model(s) listed: pick one that can see images "
+                                f"(this API does not say which)" if allm else
+                                "server not reachable, API key refused, or no model listed")}
+        url = ol.get("url") or ds_captions.DEFAULT_URL
         allm = ds_captions.ollama_models(url)
         vis = ds_captions.ollama_vision_models(url) if allm else []
         return {"models": vis, "installed": len(allm),

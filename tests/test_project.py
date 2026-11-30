@@ -102,6 +102,84 @@ def test_ollama_vision_filter(monkeypatch):
     assert ds_captions.ollama_vision_models(show=show) == ["llava:13b", "old-vl:7b", "gemma4:26b"]
 
 
+class FakeOpenAI:
+    """An OpenAI-compatible server (Unsloth Studio, LM Studio...): /v1/models and
+    /v1/chat/completions behind a Bearer key."""
+
+    def __init__(self, answer, key="sk-test"):
+        import http.server
+        import threading
+        fake = self
+        self.seen = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _json(self, obj, code=200):
+                b = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def _refused(self):
+                if self.headers.get("Authorization") != f"Bearer {key}":
+                    self._json({"error": "bad key"}, 401)
+                    return True
+
+            def do_GET(self):
+                if self._refused():
+                    return
+                if self.path != "/v1/models":
+                    return self._json({}, 404)
+                self._json({"data": [{"id": "gemma-vision"}, {"id": "other"}]})
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                if self._refused():
+                    return
+                if self.path != "/v1/chat/completions":
+                    return self._json({}, 404)
+                fake.seen.append(body)
+                self._json({"choices": [{"message": {"role": "assistant", "content": answer}}]})
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+
+def test_captions_from_an_openai_compatible_server(tmp_path):
+    img = tmp_path / "x.png"
+    img.write_bytes(png_bytes())
+    o = FakeOpenAI("<think>hm</think>a woman,\n smiling, studio light")
+    cfg = {"api": "openai", "url": o.url + "/v1/", "api_key": "sk-test"}   # /v1 or not: same
+    assert ds_captions.openai_models(o.url, "sk-test") == ["gemma-vision", "other"]
+    r = ds_captions.caption_for(str(img), "same person", {
+        "caption_source": "both", "trigger_word": "tok"}, cfg)
+    assert r["caption"] == "tok, same person, a woman, smiling, studio light"
+    assert r["source_used"] == "ollama" and not r["warning"]
+    sent = o.seen[-1]
+    assert sent["model"] == "gemma-vision" and sent["stream"] is False     # first listed
+    text, image = sent["messages"][0]["content"]
+    assert "training caption" in text["text"]
+    assert image["image_url"]["url"].startswith("data:image/png;base64,")
+    # the chosen model is the one asked, and the artifact check goes the same way
+    r = ds_quality.artifact_answer(str(img), dict(cfg, model="other"))
+    assert r["ok"] and not r["flag"] and o.seen[-1]["model"] == "other"
+    # a refused key: the prompt line, and the reason says where to look
+    r = ds_captions.caption_for(str(img), "same person", {"caption_source": "ollama"},
+                                dict(cfg, model="other", api_key="wrong"))
+    assert r["caption"] == "same person" and "HTTP 401 (check the API key)" in r["warning"]
+    assert ds_captions.openai_models(o.url, "wrong") == []
+    o.srv.shutdown()
+    # without "api": "openai" the same block is Ollama, as before
+    assert ds_captions.api_of({"url": o.url}) == "ollama"
+    assert ds_captions.api_of({"api": "OpenAI"}) == "openai"
+
+
 # ---------------------------------------------------------------- project files
 def test_create_load_settings_and_card_rebuild(projects):
     p = ds_project.create("My Hero!", engine="fake")
