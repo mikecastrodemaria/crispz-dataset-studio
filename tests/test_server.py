@@ -232,3 +232,11 @@ def test_home_list_stages_groups_and_hide(studio):
     assert not rows["a"]["hidden"] and rows["a"]["group_label"] == rows["a"]["preset_label"]
     _, _, body = get(studio, "/")
     assert b'id="home"' in body and b"project_meta" in body and b"IntersectionObserver" in body
+
+
+def test_copy_lora_label_follows_the_jobs_model(studio):
+    """2026-12-10: 'Copy LoRA to crispz-klein' on a MOSS LoRA, the label was fixed to
+    klein whenever a 'klein' engine existed. It now reads the job's preset."""
+    _, _, body = get(studio, "/")
+    assert b"Copy LoRA to crispz-klein" not in body
+    assert b"function loraPreset" in body and b"'Copy LoRA to '+pr.engine" in body
