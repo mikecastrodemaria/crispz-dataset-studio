@@ -503,7 +503,13 @@ $('aitkTrain').onclick=()=>launchTrain($('aitkJob').textContent);
 $('trainStop').onclick=async()=>{if(!confirm(`Stop the training ${TRAIN.job}? The saves already written (every 250 steps) stay in its output folder.`))return;
   const r=await api('aitk_train_stop');if(r.ok){TRAIN=r.training;renderTrain();renderDoneBar();}else say(r.error,'err');};
 // ---------- LoRA -> engine ----------
-function loraLabel(){return ENGINES.some(e=>e.name==='klein')?'Copy LoRA to crispz-klein':'Copy LoRA';}
+// The app the LoRA belongs to: the preset of the job (its name ends in _<preset>_vN),
+// else the project's Train on. The label said crispz-klein whenever a 'klein' engine
+// was configured, even for a MOSS LoRA (2026-12-10); the dialog already picked right.
+function loraPreset(){if(!P||!AITK||!AITK.presets)return null;const job=(P.last_aitk&&P.last_aitk.job)||'';
+  const hit=AITK.presets.filter(x=>job.includes('_'+x.name+'_v')).sort((a,b)=>b.name.length-a.name.length)[0];
+  return hit||AITK.presets.find(x=>x.name===(P.settings||{}).auto_preset)||null;}
+function loraLabel(){const pr=loraPreset();return pr&&pr.engine?'Copy LoRA to '+pr.engine:'Copy LoRA';}
 let LORA_T=null;
 async function openLora(job){if(!P)return;const r=await api('lora_targets',{name:P.name,job});if(!r.ok)return say(r.error,'err');LORA_T=r;
   $('loraJob').textContent=r.job;const f=$('loraFile');f.innerHTML='';
