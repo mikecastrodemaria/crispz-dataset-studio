@@ -240,3 +240,11 @@ def test_copy_lora_label_follows_the_jobs_model(studio):
     _, _, body = get(studio, "/")
     assert b"Copy LoRA to crispz-klein" not in body
     assert b"function loraPreset" in body and b"'Copy LoRA to '+pr.engine" in body
+
+
+def test_train_on_grid_and_collapsible_sections(studio):
+    """2026-12-10: Train on as a full-width grid of model chips with the chosen models
+    listed under it (one checkpoint field each), and every side section foldable."""
+    _, _, body = get(studio, "/")
+    assert b'id="trainSel"' in body and b"tchip" in body and b"TSHORT" in body
+    assert b"aside .box.closed" in body and b"ds.closed" in body and b"function sideSums" in body

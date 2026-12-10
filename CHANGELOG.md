@@ -8,6 +8,11 @@
   model gets its job, training and score in turn, on its own app; a failed model is
   recorded and the next one starts. The autopilot panel shows one line per model, the
   project list puts the project in the group of each of its models.
+- Train on as a compact, full-width grid: one line per family, a chip per model (short
+  name, HF / adapter tags), the chosen models listed under it in their order with a
+  checkpoint field each.
+- Side sections fold: a triangle on each title, a one-line summary when folded, the
+  state kept in the browser.
 - Copy LoRA: the button names the app of the job's model (it said crispz-klein for a
   MOSS LoRA).
 

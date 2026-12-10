@@ -98,14 +98,27 @@ body:not(.home) #home{display:none}
 .chip.busy{background:var(--acc);border-color:var(--acc);color:#fff}
 .pt .acts{display:flex;gap:4px;justify-content:flex-end}.pt .acts button{font-size:11px;padding:2px 7px}
 #hmore{height:40px}
-/* Train on: models by family (2026-12-10) */
-#trainList{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
-.tfam{display:flex;flex-direction:column;gap:2px}
-.tfam>b{font-size:11px;color:var(--mut);font-weight:600;margin-top:2px}
-.tfam label{min-width:0!important;color:var(--fg)!important;font-size:12px;white-space:normal;overflow-wrap:anywhere}
-.tck{display:flex;flex-direction:column;gap:2px;margin:0 0 4px 22px}
-.tck input{width:100%;box-sizing:border-box;font-size:11px}
-.tck small{color:var(--mut)}
+/* Train on: a compact grid of model chips, full width (2026-12-10) */
+#trainList{display:grid;grid-template-columns:auto 1fr;gap:5px 10px;align-items:center;margin:2px 0 8px}
+#trainList .fam{font-size:11px;color:var(--mut);font-weight:600;white-space:nowrap}
+#trainList .chips{display:flex;flex-wrap:wrap;gap:4px}
+.tchip{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border:1px solid var(--line);border-radius:12px;font-size:12px;cursor:pointer;user-select:none;color:var(--fg)!important;min-width:0!important;background:transparent}
+.tchip input{display:none}
+.tchip:hover{border-color:var(--acc)}
+.tchip.on{background:var(--acc);border-color:var(--acc);color:#fff!important}
+.tchip i{font-style:normal;font-size:9px;border:1px solid currentColor;border-radius:3px;padding:0 3px;opacity:.75}
+#trainSel{display:grid;grid-template-columns:18px auto minmax(0,1fr);gap:4px 6px;align-items:center;font-size:12px;margin-bottom:8px}
+#trainSel .tr{display:contents}
+#trainSel .tr b{font-weight:600;white-space:nowrap}
+#trainSel .tr input{width:100%;box-sizing:border-box;font-size:11px;min-width:0}
+#trainSel .tr small,#trainSel .n{color:var(--mut)}
+/* collapsible side sections (2026-12-10) */
+aside .box>h2{cursor:pointer;display:flex;align-items:center;gap:6px;user-select:none}
+aside .box>h2::after{content:"\25BE";margin-left:auto;font-size:13px;color:var(--mut);transition:transform .15s}
+aside .box.closed>h2::after{transform:rotate(-90deg)}
+aside .box.closed>:not(h2):not(.bsum){display:none!important}
+aside .box>.bsum{display:none;font-size:11px;color:var(--mut);margin-top:-2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+aside .box.closed>.bsum{display:block}
 .trows{font-size:12px;margin-top:4px}.trows span{display:inline-block;margin-right:10px}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
 </style></head><body class="home">
@@ -182,7 +195,9 @@ body:not(.home) #home{display:none}
   </div>
   <div class="box"><h2>Autopilot</h2>
     <div class="row"><label style="min-width:0"><input type="checkbox" id="autoChk"> Run goes all the way to the LoRA</label></div>
-    <div class="row" style="align-items:flex-start"><label title="Tick one or more models: the dataset is rendered once, then each model is trained and scored in turn">Train on</label><div id="trainList"><small style="color:var(--mut)">set the AI-Toolkit folder in Settings</small></div><select id="autoPreset" style="display:none"></select></div>
+    <div class="row" style="margin-bottom:2px"><label title="Click one or more models: the dataset is rendered once, then each model is trained and scored in turn">Train on</label><small id="trainNote" style="color:var(--mut)"></small></div>
+    <div id="trainList"><small style="color:var(--mut);grid-column:1/-1">set the AI-Toolkit folder in Settings</small></div>
+    <div id="trainSel"></div><select id="autoPreset" style="display:none"></select>
     <div class="row" id="sdxlRow" style="display:none"><label title="Train the LoRA on your own .safetensors (a CivitAI fine-tune...) instead of the official model; empty = the official model">Checkpoint</label><input type="text" id="sdxlCkpt" placeholder="" style="flex:1"></div>
     <div class="row"><label>Steps</label><input type="number" id="autoSteps" min="50" max="100000" step="50"></div>
     <div class="row"><label>Score on</label><select id="autoEng" style="flex:1"></select></div>
@@ -371,7 +386,7 @@ function fill(){const s=P.settings;fillRef();
   showModel(s.model||'');$('subject').value=s.subject||'';$('fast').value=s.fast||'';$('copyChk').checked=s.copy_check!==false;$('copyStop').value=s.copy_stop??3;$('artChk').checked=!!s.artifact_check;$('steps').value=s.steps??'';$('guidance').value=s.guidance??'';$('threshold').value=s.threshold;$('rerolls').value=s.max_rerolls;
   $('detail').value=s.detail_faces===null||s.detail_faces===undefined?'':(s.detail_faces?'1':'0');
   $('capsrc').value=s.caption_source;$('trigger').value=s.trigger_word||'';$('expsize').value=String(s.export_size);$('expfmt').value=s.export_format;
-  $('autoChk').checked=!!s.autopilot;$('sdxlCkpt').value=s.sdxl_checkpoint||'';fillAutoPresets(s.auto_preset);renderTrainList(s);$('tagPrefix').value=s.tag_prefix||'';$('tagPrefixRow').style.display=s.caption_source==='tags'?'':'none';$('autoSteps').value=s.auto_steps||1500;$('autoBest').checked=s.auto_keep_best!==false;fillAutoEng(s.auto_score===false?'':(s.auto_score_engine??'auto'));runLabel();}
+  $('autoChk').checked=!!s.autopilot;$('sdxlCkpt').value=s.sdxl_checkpoint||'';fillAutoPresets(s.auto_preset);renderTrainList(s);setTimeout(sideSums,0);$('tagPrefix').value=s.tag_prefix||'';$('tagPrefixRow').style.display=s.caption_source==='tags'?'':'none';$('autoSteps').value=s.auto_steps||1500;$('autoBest').checked=s.auto_keep_best!==false;fillAutoEng(s.auto_score===false?'':(s.auto_score_engine??'auto'));runLabel();}
 $('psSel').onchange=async()=>{if(!P)return;const r=await api('project_settings',{name:P.name,settings:{promptset:$('psSel').value}});if(!r.ok)return say(r.error,'err');P=r.project;fill();renderCards();};
 async function saveSettings(){if(!P)return;const d=$('detail').value;
   const settings={prompts:$('prompts').value,model:$('model').value,subject:$('subject').value,width:+$('w').value,height:+$('h').value,size_mode:$('sizeSel').value==='reference'?'reference':'fixed',fast:$('fast').value,copy_check:$('copyChk').checked,copy_stop:$('copyStop').value===''?3:+$('copyStop').value,artifact_check:$('artChk').checked,steps:$('steps').value||null,guidance:$('guidance').value||null,
@@ -436,21 +451,44 @@ function presetLabel(p){return p.label+(p.tested?'':' (not tested)');}
 // dataset is rendered once, then each model is trained and scored in turn. A ticked
 // model that takes a checkpoint gets its own field under it.
 function trainCkOf(s,name){const c=(s.train_checkpoints||{})[name];return c||(name===s.auto_preset?(s.sdxl_checkpoint||''):'');}
+const TSHORT={klein4b:'4B',klein9b:'9B',flux3:'Klein',zimage_turbo:'Turbo',qwen_image:'Image',krea:'dev',krea2_turbo:'2 Turbo',moss:'SFT',moss_base:'Base',minimax_image:'H3',ideogram4:'4',sdxl:'checkpoint'};
+function tShort(p){return TSHORT[p.name]||p.label.split(' (')[0];}
+function tTags(p){const t=[];if(/gated/i.test(p.label))t.push('HF');if(/adapter/i.test(p.label))t.push('adapter');if(/experimental/i.test(p.note+p.label))t.push('exp');return t;}
 function renderTrainList(s){const box=$('trainList');if(!AITK||!AITK.presets||!AITK.families){return;}
-  const sel=new Set((s.auto_presets&&s.auto_presets.length)?s.auto_presets:[s.auto_preset||AITK.default_preset]);
-  const byName=Object.fromEntries(AITK.presets.map(p=>[p.name,p]));
+  const order=(s.auto_presets&&s.auto_presets.length)?s.auto_presets:[s.auto_preset||AITK.default_preset];const sel=new Set(order);
+  const byName=Object.fromEntries(AITK.presets.map(p=>[p.name,p]));const famOf=Object.fromEntries(AITK.families.flatMap(f=>f.presets.map(n=>[n,f.label])));
   box.innerHTML=AITK.families.map(f=>{const ps=f.presets.filter(n=>byName[n]);if(!ps.length)return '';
-    return `<div class="tfam"><b>${esc(f.label)}</b>`+ps.map(n=>`<label title="${esc(byName[n].note||'')}"><input type="checkbox" class="tsel" value="${n}"${sel.has(n)?' checked':''}> ${esc(byName[n].label)}</label>`).join('')+`</div>`
-      +ps.filter(n=>sel.has(n)&&byName[n].checkpoint).map(n=>`<div class="tck"><small>${esc(byName[n].label.split(' (')[0])} checkpoint</small><input type="text" class="tckp" data-p="${n}" value="${esc(trainCkOf(s,n))}" placeholder="${esc(byName[n].checkpoint_hint||'')} (empty = the official model)"></div>`).join('');}).join('')
-    +`<small style="color:var(--mut)" id="trainNote"></small>`;
-  const n=sel.size;$('trainNote').textContent=n>1?`${n} models: one dataset, then each model trained and scored in turn (each on its own app)`:'';}
-function trainSel(){const v=[...document.querySelectorAll('#trainList .tsel:checked')].map(x=>x.value);return v.length?v:[(P&&P.settings.auto_preset)||'klein4b'];}
-function trainCk(){const o={};document.querySelectorAll('#trainList .tckp').forEach(x=>{if(x.value.trim())o[x.dataset.p]=x.value.trim();});
+    return `<span class="fam">${esc(f.label)}</span><span class="chips">`+ps.map(n=>{const p=byName[n];
+      return `<label class="tchip${sel.has(n)?' on':''}" title="${esc(p.label+(p.note?': '+p.note:''))}"><input type="checkbox" class="tsel" value="${n}"${sel.has(n)?' checked':''}>${esc(tShort(p))}${tTags(p).map(t=>`<i>${t}</i>`).join('')}</label>`;}).join('')+`</span>`;}).join('');
+  const chosen=order.filter(n=>byName[n]);
+  $('trainSel').innerHTML=chosen.map((n,i)=>{const p=byName[n];return `<div class="tr"><span class="n">${i+1}.</span><b title="${esc(p.label)}">${esc((famOf[n]||'')+' '+tShort(p))}</b>`+
+    (p.checkpoint?`<input type="text" class="tckp" data-p="${n}" value="${esc(trainCkOf(s,n))}" placeholder="checkpoint: ${esc(p.checkpoint_hint||'')} (empty = official)">`:`<small>official model only</small>`)+`</div>`;}).join('');
+  $('trainNote').textContent=chosen.length>1?`${chosen.length} models, in this order: one dataset, then each trained and scored on its own app`:'';}
+function trainSel(){const on=new Set([...document.querySelectorAll('#trainList .tsel:checked')].map(x=>x.value));
+  const prev=((P&&P.settings.auto_presets&&P.settings.auto_presets.length)?P.settings.auto_presets:[(P&&P.settings.auto_preset)||'klein4b']).filter(n=>on.has(n));
+  const v=prev.concat([...on].filter(n=>!prev.includes(n)));return v.length?v:[(P&&P.settings.auto_preset)||'klein4b'];}
+function trainCk(){const o={};document.querySelectorAll('#trainSel .tckp').forEach(x=>{if(x.value.trim())o[x.dataset.p]=x.value.trim();});
   // keep the checkpoints of the models not shown (unticked) so a tick brings them back
-  if(P)Object.entries(P.settings.train_checkpoints||{}).forEach(([k,v])=>{if(!(k in o)&&!document.querySelector(`#trainList .tckp[data-p="${k}"]`))o[k]=v;});return o;}
+  if(P)Object.entries(P.settings.train_checkpoints||{}).forEach(([k,v])=>{if(!(k in o)&&!document.querySelector(`#trainSel .tckp[data-p="${k}"]`))o[k]=v;});return o;}
 document.addEventListener('change',e=>{if(!e.target.classList||!e.target.classList.contains('tsel'))return;
   if(!document.querySelector('#trainList .tsel:checked')){e.target.checked=true;return say('keep at least one model to train','warn');}
-  const s=Object.assign({},P.settings,{auto_presets:trainSel(),train_checkpoints:trainCk()});renderTrainList(s);});
+  const s=Object.assign({},P.settings,{auto_presets:trainSel(),train_checkpoints:trainCk()});renderTrainList(s);setTimeout(sideSums,0);});
+// Collapsible side sections (2026-12-10): a click on a title folds its box; a folded
+// box keeps a one-line summary; the state stays in the browser.
+function sideSums(){const v=id=>{const e=$(id);return e?e.value:'';};const ck=id=>{const e=$(id);return e&&e.checked;};
+  const ch=[...document.querySelectorAll('#trainSel .tr b')].map(x=>x.textContent.trim());
+  const S={Reference:()=>P&&P.reference?'set':'no reference yet',Engine:()=>v('engSel'),
+    Prompts:()=>{const n=v('prompts').split('\n').filter(x=>x.trim()).length;return `${v('psSel')||'custom'}, ${n} line(s)`+(v('subject')?' · '+v('subject'):'');},
+    Render:()=>`${v('w')}x${v('h')} · ${v('rerolls')} re-roll(s) · likeness min ${v('threshold')}`,
+    Captions:()=>`${v('capsrc')}`+(v('trigger')?' · '+v('trigger'):''),Export:()=>`${v('expsize')} px ${v('expfmt')}`,
+    Autopilot:()=>(ck('autoChk')?'to the LoRA':'manual')+` · ${ch.join(', ')||'no model'} · ${v('autoSteps')} steps · score ${v('autoEng')||'off'}`};
+  document.querySelectorAll('aside .box').forEach(b=>{const h=b.querySelector(':scope>h2');if(!h)return;const f=S[h.textContent.trim()];let d=b.querySelector(':scope>.bsum');
+    if(!d){d=document.createElement('div');d.className='bsum';h.after(d);}try{d.textContent=f?f():'';}catch(e){d.textContent='';}});}
+(function(){let closed=[];try{closed=JSON.parse(localStorage.getItem('ds.closed')||'[]');}catch(e){}
+  document.querySelectorAll('aside .box>h2').forEach(h=>{const b=h.parentElement,k=h.textContent.trim();if(closed.includes(k))b.classList.add('closed');
+    h.title='Click to fold or unfold';h.addEventListener('click',()=>{b.classList.toggle('closed');sideSums();
+      const c=[...document.querySelectorAll('aside .box.closed>h2')].map(x=>x.textContent.trim());try{localStorage.setItem('ds.closed',JSON.stringify(c));}catch(e){}});});})();
+document.querySelector('aside').addEventListener('change',()=>setTimeout(sideSums,0));
 function fillAutoPresets(cur){const s=$('autoPreset');if(!AITK||!AITK.presets)return;s.innerHTML='';
   AITK.presets.forEach(p=>{const o=document.createElement('option');o.value=p.name;o.textContent=presetLabel(p);o.title=p.note;s.appendChild(o);});
   s.value=cur&&AITK.presets.some(p=>p.name===cur)?cur:AITK.default_preset;ckptFor(s.value,'sdxlRow','sdxlCkpt');}
