@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Train on several models from one dataset: "Train on" lists the models by family
+  (FLUX.2 Klein 4B / 9B, MOSS SFT / Base, Krea dev / Krea 2...), several can be ticked,
+  each with its own checkpoint. The dataset is rendered and exported once, then each
+  model gets its job, training and score in turn, on its own app; a failed model is
+  recorded and the next one starts. The autopilot panel shows one line per model, the
+  project list puts the project in the group of each of its models.
+- Copy LoRA: the button names the app of the job's model (it said crispz-klein for a
+  MOSS LoRA).
+
+## Unreleased
+
 - Captions and the artifact check can use an OpenAI-compatible server (Unsloth Studio,
   LM Studio, llama.cpp, vLLM) instead of Ollama: Settings, "Caption model", API
   "OpenAI-compatible", URL and API key.

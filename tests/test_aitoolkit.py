@@ -1050,3 +1050,35 @@ def test_send_to_training_on_a_finished_dataset_renders_nothing(studio, tmp_path
     assert fake_engine.STATE["edits"] == edits                     # nothing re-rendered
     _, _, body = get(studio, "/")
     assert b'id="doneSend"' in body
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake interpreter is a symlink")
+def test_one_dataset_several_models_trained_in_turn(studio, tmp_path, monkeypatch):  # noqa: F811
+    """Train on several models (2026-12-10): the dataset is rendered and exported once,
+    then each ticked model gets its job, its training and its score, in the list's
+    order; the projects list carries every model."""
+    root, klein = _auto_setup(studio, tmp_path, monkeypatch)
+    _new_auto_project(studio, "multi", ["one", "two", "three", "four", "five"])
+    r = post(studio, "project_settings", {"name": "multi", "settings": {
+        "auto_presets": ["klein4b", "moss", "klein4b", "nope"],
+        "train_checkpoints": {"moss": ""}}})
+    s = r["project"]["settings"]
+    assert s["auto_presets"] == ["klein4b", "moss"] and s["auto_preset"] == "klein4b"
+    edits = fake_engine.STATE["edits"]
+    r = post(studio, "autopilot_start", {"name": "multi"})
+    assert r["ok"], r
+    st = _wait_auto(120)
+    assert st["ok"] is True, st.get("log")
+    tr = st["trainings"]
+    assert [t["preset"] for t in tr] == ["klein4b", "moss"]
+    assert all(t["status"] == "done" for t in tr) and tr[0]["job"] != tr[1]["job"]
+    assert tr[0]["job"].endswith("_klein4b_v1") and tr[1]["job"].endswith("_moss_v1")
+    assert tr[0]["result"]["mean_lora"] is not None              # klein scored on 'fake'
+    log = "\n".join(st["log"])
+    assert "model 1/2" in log and "model 2/2" in log and "models: " in log
+    assert log.count("dataset: rendering") == 1                 # one dataset for both
+    assert fake_engine.STATE["edits"] - edits == 5
+    row = {x["name"]: x for x in post(studio, "projects")["projects"]}["multi"]
+    assert row["auto_presets"] == ["klein4b", "moss"] and len(row["preset_labels"]) == 2
+    _, _, body = get(studio, "/")
+    assert b"function renderTrainList" in body and b"hgroupsOf" in body

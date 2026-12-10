@@ -98,6 +98,15 @@ body:not(.home) #home{display:none}
 .chip.busy{background:var(--acc);border-color:var(--acc);color:#fff}
 .pt .acts{display:flex;gap:4px;justify-content:flex-end}.pt .acts button{font-size:11px;padding:2px 7px}
 #hmore{height:40px}
+/* Train on: models by family (2026-12-10) */
+#trainList{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
+.tfam{display:flex;flex-direction:column;gap:2px}
+.tfam>b{font-size:11px;color:var(--mut);font-weight:600;margin-top:2px}
+.tfam label{min-width:0!important;color:var(--fg)!important;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+.tck{display:flex;flex-direction:column;gap:2px;margin:0 0 4px 22px}
+.tck input{width:100%;box-sizing:border-box;font-size:11px}
+.tck small{color:var(--mut)}
+.trows{font-size:12px;margin-top:4px}.trows span{display:inline-block;margin-right:10px}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
 </style></head><body class="home">
 <header>
@@ -173,7 +182,7 @@ body:not(.home) #home{display:none}
   </div>
   <div class="box"><h2>Autopilot</h2>
     <div class="row"><label style="min-width:0"><input type="checkbox" id="autoChk"> Run goes all the way to the LoRA</label></div>
-    <div class="row"><label>Train on</label><select id="autoPreset" style="flex:1"><option value="klein4b">FLUX.2 Klein 4B</option><option value="klein9b">FLUX.2 Klein 9B (gated)</option></select></div>
+    <div class="row" style="align-items:flex-start"><label title="Tick one or more models: the dataset is rendered once, then each model is trained and scored in turn">Train on</label><div id="trainList"><small style="color:var(--mut)">set the AI-Toolkit folder in Settings</small></div><select id="autoPreset" style="display:none"></select></div>
     <div class="row" id="sdxlRow" style="display:none"><label title="Train the LoRA on your own .safetensors (a CivitAI fine-tune...) instead of the official model; empty = the official model">Checkpoint</label><input type="text" id="sdxlCkpt" placeholder="" style="flex:1"></div>
     <div class="row"><label>Steps</label><input type="number" id="autoSteps" min="50" max="100000" step="50"></div>
     <div class="row"><label>Score on</label><select id="autoEng" style="flex:1"></select></div>
@@ -362,20 +371,21 @@ function fill(){const s=P.settings;fillRef();
   showModel(s.model||'');$('subject').value=s.subject||'';$('fast').value=s.fast||'';$('copyChk').checked=s.copy_check!==false;$('copyStop').value=s.copy_stop??3;$('artChk').checked=!!s.artifact_check;$('steps').value=s.steps??'';$('guidance').value=s.guidance??'';$('threshold').value=s.threshold;$('rerolls').value=s.max_rerolls;
   $('detail').value=s.detail_faces===null||s.detail_faces===undefined?'':(s.detail_faces?'1':'0');
   $('capsrc').value=s.caption_source;$('trigger').value=s.trigger_word||'';$('expsize').value=String(s.export_size);$('expfmt').value=s.export_format;
-  $('autoChk').checked=!!s.autopilot;$('sdxlCkpt').value=s.sdxl_checkpoint||'';fillAutoPresets(s.auto_preset);$('tagPrefix').value=s.tag_prefix||'';$('tagPrefixRow').style.display=s.caption_source==='tags'?'':'none';$('autoSteps').value=s.auto_steps||1500;$('autoBest').checked=s.auto_keep_best!==false;fillAutoEng(s.auto_score===false?'':(s.auto_score_engine??'auto'));runLabel();}
+  $('autoChk').checked=!!s.autopilot;$('sdxlCkpt').value=s.sdxl_checkpoint||'';fillAutoPresets(s.auto_preset);renderTrainList(s);$('tagPrefix').value=s.tag_prefix||'';$('tagPrefixRow').style.display=s.caption_source==='tags'?'':'none';$('autoSteps').value=s.auto_steps||1500;$('autoBest').checked=s.auto_keep_best!==false;fillAutoEng(s.auto_score===false?'':(s.auto_score_engine??'auto'));runLabel();}
 $('psSel').onchange=async()=>{if(!P)return;const r=await api('project_settings',{name:P.name,settings:{promptset:$('psSel').value}});if(!r.ok)return say(r.error,'err');P=r.project;fill();renderCards();};
 async function saveSettings(){if(!P)return;const d=$('detail').value;
   const settings={prompts:$('prompts').value,model:$('model').value,subject:$('subject').value,width:+$('w').value,height:+$('h').value,size_mode:$('sizeSel').value==='reference'?'reference':'fixed',fast:$('fast').value,copy_check:$('copyChk').checked,copy_stop:$('copyStop').value===''?3:+$('copyStop').value,artifact_check:$('artChk').checked,steps:$('steps').value||null,guidance:$('guidance').value||null,
     threshold:+$('threshold').value,max_rerolls:+$('rerolls').value,detail_faces:d===''?null:d==='1',caption_source:$('capsrc').value,
-    trigger_word:$('trigger').value,tag_prefix:$('tagPrefix').value,sdxl_checkpoint:$('sdxlCkpt').value,export_size:+$('expsize').value,export_format:$('expfmt').value,
-    autopilot:$('autoChk').checked,auto_preset:$('autoPreset').value,auto_steps:+$('autoSteps').value||1500,auto_score:!!$('autoEng').value,auto_score_engine:$('autoEng').value,auto_keep_best:$('autoBest').checked};
+    trigger_word:$('trigger').value,tag_prefix:$('tagPrefix').value,export_size:+$('expsize').value,export_format:$('expfmt').value,
+    autopilot:$('autoChk').checked,auto_presets:trainSel(),train_checkpoints:trainCk(),auto_steps:+$('autoSteps').value||1500,auto_score:!!$('autoEng').value,auto_score_engine:$('autoEng').value,auto_keep_best:$('autoBest').checked};
   const r=await api('project_settings',{name:P.name,settings,engine:$('engSel').value});
   if(!r.ok){$('saveMsg').textContent=r.error;say(r.error,'warn');return;}P=r.project;$('saveMsg').textContent='saved';setTimeout(()=>$('saveMsg').textContent='',1500);renderCards();projectLabel();}
 $('saveBtn').onclick=saveSettings;
 // Autosave: any settings control of the side panel saves on change (Enter or leaving the
 // field). The prompt set select has its own handler (it reloads the lines), the file path
 // field is not a setting. During a run the server refuses and says so, nothing is lost.
-document.querySelector('aside').addEventListener('change',ev=>{const t=ev.target;if(!t||!t.id||['psSel','refPath','refFile'].includes(t.id))return;
+document.querySelector('aside').addEventListener('change',ev=>{const t=ev.target;const tl=t&&t.classList&&(t.classList.contains('tsel')||t.classList.contains('tckp'));
+  if(!t||(!t.id&&!tl)||['psSel','refPath','refFile'].includes(t.id))return;
   if(t.closest('.box')&&['INPUT','SELECT','TEXTAREA'].includes(t.tagName))saveSettings();});
 function projectLabel(){if(!P)return;const o=[...$('projSel').options].find(o=>o.value===P.name);if(o)o.textContent=`${P.name} (${P.cards.filter(c=>c.status==='done').length}/${P.cards.length})`;}
 $('engSel').onchange=async()=>{if(P){await api('project_settings',{name:P.name,settings:{},engine:$('engSel').value});P.engine=$('engSel').value;}refreshEngines();};
@@ -418,9 +428,29 @@ function runLabel(){$('runBtn').textContent=$('autoChk').checked?'Run + LoRA':'R
 // autopilot does it on its own). true = stop it, false = nothing to stop, null = cancel.
 function askSwap(name){const o=ENGINES.find(e=>e.running&&e.started_by_us&&e.name!==name);if(!o)return false;
   return confirm(`The engine '${o.name}' started by Dataset Studio holds the GPU. Stop it and start '${name||'the default engine'}'?`)?true:null;}
-function ckptFor(name,row,input){const p=AITK&&AITK.presets?AITK.presets.find(x=>x.name===name):null;const ok=!!(p&&p.checkpoint);
+function ckptFor(name,row,input){if(row==='sdxlRow'){$(row).style.display='none';return;} // the Train on list carries the checkpoints now
+const p=AITK&&AITK.presets?AITK.presets.find(x=>x.name===name):null;const ok=!!(p&&p.checkpoint);
   $(row).style.display=ok||$(input).value?'':'none';$(input).placeholder=ok?(p.checkpoint_hint||'')+(name==='sdxl'?'':' (empty = the official model)'):'this model cannot train on a checkpoint file';}
 function presetLabel(p){return p.label+(p.tested?'':' (not tested)');}
+// Train on (2026-12-10): the models of each family, several may be ticked; the
+// dataset is rendered once, then each model is trained and scored in turn. A ticked
+// model that takes a checkpoint gets its own field under it.
+function trainCkOf(s,name){const c=(s.train_checkpoints||{})[name];return c||(name===s.auto_preset?(s.sdxl_checkpoint||''):'');}
+function renderTrainList(s){const box=$('trainList');if(!AITK||!AITK.presets||!AITK.families){return;}
+  const sel=new Set((s.auto_presets&&s.auto_presets.length)?s.auto_presets:[s.auto_preset||AITK.default_preset]);
+  const byName=Object.fromEntries(AITK.presets.map(p=>[p.name,p]));
+  box.innerHTML=AITK.families.map(f=>{const ps=f.presets.filter(n=>byName[n]);if(!ps.length)return '';
+    return `<div class="tfam"><b>${esc(f.label)}</b>`+ps.map(n=>`<label title="${esc(byName[n].note||'')}"><input type="checkbox" class="tsel" value="${n}"${sel.has(n)?' checked':''}> ${esc(byName[n].label)}</label>`).join('')+`</div>`
+      +ps.filter(n=>sel.has(n)&&byName[n].checkpoint).map(n=>`<div class="tck"><small>${esc(byName[n].label.split(' (')[0])} checkpoint</small><input type="text" class="tckp" data-p="${n}" value="${esc(trainCkOf(s,n))}" placeholder="${esc(byName[n].checkpoint_hint||'')} (empty = the official model)"></div>`).join('');}).join('')
+    +`<small style="color:var(--mut)" id="trainNote"></small>`;
+  const n=sel.size;$('trainNote').textContent=n>1?`${n} models: one dataset, then each model trained and scored in turn (each on its own app)`:'';}
+function trainSel(){const v=[...document.querySelectorAll('#trainList .tsel:checked')].map(x=>x.value);return v.length?v:[(P&&P.settings.auto_preset)||'klein4b'];}
+function trainCk(){const o={};document.querySelectorAll('#trainList .tckp').forEach(x=>{if(x.value.trim())o[x.dataset.p]=x.value.trim();});
+  // keep the checkpoints of the models not shown (unticked) so a tick brings them back
+  if(P)Object.entries(P.settings.train_checkpoints||{}).forEach(([k,v])=>{if(!(k in o)&&!document.querySelector(`#trainList .tckp[data-p="${k}"]`))o[k]=v;});return o;}
+document.addEventListener('change',e=>{if(!e.target.classList||!e.target.classList.contains('tsel'))return;
+  if(!document.querySelector('#trainList .tsel:checked')){e.target.checked=true;return say('keep at least one model to train','warn');}
+  const s=Object.assign({},P.settings,{auto_presets:trainSel(),train_checkpoints:trainCk()});renderTrainList(s);});
 function fillAutoPresets(cur){const s=$('autoPreset');if(!AITK||!AITK.presets)return;s.innerHTML='';
   AITK.presets.forEach(p=>{const o=document.createElement('option');o.value=p.name;o.textContent=presetLabel(p);o.title=p.note;s.appendChild(o);});
   s.value=cur&&AITK.presets.some(p=>p.name===cur)?cur:AITK.default_preset;ckptFor(s.value,'sdxlRow','sdxlCkpt');}
@@ -475,7 +505,7 @@ function renderDoneBar(){const ok=datasetComplete()&&!lastRunning;$('doneBar').s
   const ready=AITK&&AITK.root;$('doneAitk').style.display=ready?'':'none';$('doneSend').style.display=ready&&!TRAIN.running&&!(AUTO&&AUTO.running)?'':'none';
   $('doneTrain').style.display=ready&&P.last_aitk&&!TRAIN.running?'':'none';$('doneLora').style.display=ready&&P.last_aitk&&!TRAIN.running?'':'none';$('doneScore').style.display=$('doneLora').style.display;$('doneLora').textContent=loraLabel();$('doneTrain').title=P.last_aitk?'train job '+P.last_aitk.job:'';
   $('doneHint').textContent=ready?(P.last_aitk?`last job: ${P.last_aitk.job}`:''):(AITK&&AITK.error?AITK.error:'set the AI-Toolkit folder in Settings to create the training job from here');}
-async function refreshAitk(){const r=await api('aitk_status');AITK=r.ok?r.aitk:null;if(P)fillAutoPresets(P.settings.auto_preset);renderDoneBar();}
+async function refreshAitk(){const r=await api('aitk_status');AITK=r.ok?r.aitk:null;if(P){fillAutoPresets(P.settings.auto_preset);renderTrainList(P.settings);}renderDoneBar();}
 function openAitk(){if(!P||!AITK||!AITK.root)return;const s=$('aitkPreset');s.innerHTML='';
   AITK.presets.forEach(p=>{const o=document.createElement('option');o.value=p.name;o.textContent=presetLabel(p);o.dataset.note=p.note;s.appendChild(o);});
   s.value=(P.settings.auto_preset&&AITK.presets.some(p=>p.name===P.settings.auto_preset))?P.settings.auto_preset:AITK.default_preset;
@@ -489,7 +519,8 @@ $('doneAitk').onclick=openAitk;
 // whatever 'Run goes all the way to the LoRA' says; nothing is rendered again.
 $('doneSend').onclick=async()=>{if(!P)return;const s=P.settings||{};const pr=AITK&&AITK.presets?AITK.presets.find(x=>x.name===(s.auto_preset||AITK.default_preset)):null;
   const eng=s.auto_score===false?'no score':(s.auto_score_engine||'auto');
-  if(!confirm(`Send "${P.name}" to training?\n\nModel: ${pr?pr.label:s.auto_preset}\nSteps: ${s.auto_steps||1500}`+(s.sdxl_checkpoint?`\nCheckpoint: ${s.sdxl_checkpoint}`:'')+`\nScore on: ${eng}\n\nExport, AI-Toolkit job, training, then the LoRA score. The cards are not rendered again.`))return;
+  const ms=((s.auto_presets&&s.auto_presets.length)?s.auto_presets:[s.auto_preset]).map(n=>{const x=AITK&&AITK.presets.find(q=>q.name===n);const c=trainCkOf(s,n);return '  - '+(x?x.label:n)+(c?' on '+c:'');});
+  if(!confirm(`Send "${P.name}" to training?\n\nModel(s), in this order:\n${ms.join('\n')}\nSteps: ${s.auto_steps||1500}\nScore on: ${ms.length>1&&eng!=='no score'?'each model on its own app':eng}\n\nExport once, then for each model: AI-Toolkit job, training, LoRA score. The cards are not rendered again.`))return;
   askNotify();const a=await api('autopilot_start',{name:P.name});if(!a.ok)return say(a.error,'err');AUTO=a.autopilot;AUTO_HIDDEN=null;renderAuto();renderDoneBar();say('sent to training');poll();};
 // ---------- training ----------
 async function launchTrain(job){if(!P)return;askNotify();say('starting the training...');
@@ -568,6 +599,7 @@ function renderAuto(){const a=AUTO||{};const key=(a.project||'')+':'+(a.started|
   $('autoTxt').textContent=(a.running?'Autopilot: ':cut?'Autopilot interrupted: ':(a.ok?'Autopilot finished: ':'Autopilot stopped: '))+a.project+(q.length||h.length>1?` (queue: ${h.length+cur}/${h.length+q.length+cur})`:'');
   $('autoSteps2').innerHTML=Object.entries(a.steps||{}).map(([k,v])=>`<span class="st ${v}">${STEP_LABEL[k]||k}: ${v}</span>`).join('');
   $('autoSub').textContent=(a.text||'')+(q.length?` · next: ${q.map(x=>x[0]).join(', ')}`:'');
+  const tr=a.trainings||[];$('autoSteps2').insertAdjacentHTML('beforeend',tr.length>1?'<div class="trows">'+tr.map((t,i)=>`<span class="st ${t.status==='failed'?'failed':t.status==='running'?'running':t.status==='done'?'done':'pending'}" title="${esc(t.error||t.job||'')}">${i+1}. ${esc(t.label)}: ${t.status}${t.result&&t.result.mean_lora!=null?' '+t.result.mean_lora:''}</span>`).join('')+'</div>':'');
   $('autoHist').innerHTML=h.length>1||(!a.running&&q.length===0&&h.length>1)?'<small>'+h.map(x=>`${esc(x.project)}: ${x.ok?'done'+(x.result&&x.result.mean_lora!=null?`, likeness ${x.result.mean_lora} (without ${x.result.mean_base})`:''):'stopped, '+esc(x.error||'')}`).join('<br>')+'</small>':'';
   $('autoCancel').style.display=a.running?'':'none';$('autoResume').style.display=cut?'':'none';
   $('autoCancelAll').style.display=(a.running&&q.length)||cut?'':'none';$('autoCancelAll').textContent=cut?'Drop':'Cancel all';$('autoHide').style.display=a.running?'none':'';
@@ -579,7 +611,7 @@ $('autoResume').onclick=async()=>{askNotify();$('autoResume').disabled=true;cons
 $('autoHide').onclick=()=>{AUTO_HIDDEN=(AUTO.project||'')+':'+(AUTO.started||'');renderAuto();};
 $('autoLog').onclick=()=>{const t=$('autoTail');t.style.display=t.style.display==='none'?'':'none';t.scrollTop=1e9;};
 $('queueBtn').onclick=async()=>{const r=await api('projects');const l=$('queueList');
-  l.innerHTML=(r.projects||[]).filter(p=>!p.hidden).map(p=>`<div class="row"><label style="min-width:0"><input type="checkbox" value="${esc(p.name)}" ${p.has_reference?'':'disabled'}> ${esc(p.name)}</label><small>${p.done}/${p.cards} card(s)${p.has_reference?'':', no reference photo'}, ${p.autopilot?'to the LoRA'+(p.auto_preset?' ('+esc(p.auto_preset)+')':''):'<b>dataset only</b>'}</small></div>`).join('')||'<small>no project</small>';
+  l.innerHTML=(r.projects||[]).filter(p=>!p.hidden).map(p=>`<div class="row"><label style="min-width:0"><input type="checkbox" value="${esc(p.name)}" ${p.has_reference?'':'disabled'}> ${esc(p.name)}</label><small>${p.done}/${p.cards} card(s)${p.has_reference?'':', no reference photo'}, ${p.autopilot?'to the LoRA'+((p.auto_presets||[]).length?' ('+esc((p.auto_presets||[]).join(', '))+')':''):'<b>dataset only</b>'}</small></div>`).join('')||'<small>no project</small>';
   $('queueMsg').textContent=AITK&&AITK.root?'':'set the AI-Toolkit folder in Settings first';$('queueDlg').showModal();};
 $('queueGo').onclick=async()=>{askNotify();const names=[...$('queueList').querySelectorAll('input:checked')].map(x=>x.value);if(!names.length)return $('queueMsg').textContent='tick at least one project';
   const r=await api('autopilot_queue',{names});if(!r.ok){$('queueMsg').textContent=r.error;return;}$('queueDlg').close();AUTO=r.autopilot;AUTO_HIDDEN=null;renderAuto();say(`autopilot queue: ${names.length} project(s)`);poll();};
@@ -733,9 +765,12 @@ const STAGE_ORDER=['new','rendering','dataset','trained','scored'];
 function hprefs(){try{return JSON.parse(localStorage.getItem('ds.home')||'{}');}catch(e){return {};}}
 function hsave(extra){try{const o=Object.assign(hprefs(),{q:$('hq').value,stage:$('hstage').value,group:$('hgroup').value,sort:$('hsort').value,hidden:$('hhidden').checked},extra||{});localStorage.setItem('ds.home',JSON.stringify(o));}catch(e){}}
 function hfill(){const o=hprefs();$('hq').value=o.q||'';$('hstage').value=o.stage||'';$('hgroup').value=o.group||'group';$('hsort').value=o.sort||'updated';$('hhidden').checked=!!o.hidden;}
-function hgroupOf(x,by){return by==='engine'?(x.engine||'no engine'):by==='stage'?STAGES[x.stage]:by==='none'?'':x.group_label;}
+// A project with several models sits in the group of each one (2026-12-10); a group
+// of the user's stays a single place.
+function hgroupsOf(x,by){if(by==='group'&&!x.group&&(x.preset_labels||[]).length>1)return x.preset_labels;
+  return [by==='engine'?(x.engine||'no engine'):by==='stage'?STAGES[x.stage]:by==='none'?'':x.group_label];}
 function hlist(){const q=$('hq').value.trim().toLowerCase().split(/\s+/).filter(Boolean),st=$('hstage').value,showH=$('hhidden').checked,sort=$('hsort').value;
-  let l=PROJ.filter(x=>(showH||!x.hidden)&&(!st||x.stage===st)&&q.every(w=>[x.name,x.preset_label,x.engine,x.group_label,STAGES[x.stage],x.job].join(' ').toLowerCase().includes(w)));
+  let l=PROJ.filter(x=>(showH||!x.hidden)&&(!st||x.stage===st)&&q.every(w=>[x.name,x.preset_label,(x.preset_labels||[]).join(' '),x.engine,x.group_label,STAGES[x.stage],x.job].join(' ').toLowerCase().includes(w)));
   const pr=x=>x.cards?x.done/x.cards:0;
   l.sort(sort==='name'?(a,b)=>a.name.localeCompare(b.name):sort==='score'?(a,b)=>(b.lora_score??-1)-(a.lora_score??-1):sort==='progress'?(a,b)=>STAGE_ORDER.indexOf(a.stage)-STAGE_ORDER.indexOf(b.stage)||pr(a)-pr(b):(a,b)=>(b.updated||'').localeCompare(a.updated||''));
   return l;}
@@ -743,7 +778,7 @@ function renderHome(keep){const by=$('hgroup').value,l=hlist(),col=new Set(hpref
   const byStage={};PROJ.filter(x=>$('hhidden').checked||!x.hidden).forEach(x=>byStage[x.stage]=(byStage[x.stage]||0)+1);
   $('hsum').innerHTML=`<span class="chip">${l.length} / ${PROJ.length} project(s)</span>`+STAGE_ORDER.filter(k=>byStage[k]).map(k=>`<span class="chip st-${k}${$('hstage').value===k?' on':''}" data-st="${k}">${STAGES[k]}: ${byStage[k]}</span>`).join('')+(PROJ.some(x=>x.hidden)&&!$('hhidden').checked?`<span class="chip">${PROJ.filter(x=>x.hidden).length} hidden</span>`:'');
   HOME_ITEMS=[];const groups=new Map();
-  l.forEach(x=>{const g=hgroupOf(x,by);if(!groups.has(g))groups.set(g,[]);groups.get(g).push(x);});
+  l.forEach(x=>hgroupsOf(x,by).forEach(g=>{if(!groups.has(g))groups.set(g,[]);groups.get(g).push(x);}));
   [...groups.keys()].sort((a,b)=>by==='stage'?0:a.localeCompare(b)).forEach(g=>{const xs=groups.get(g);
     if(by!=='none')HOME_ITEMS.push({g,n:xs.length,closed:col.has(g)});if(!col.has(g)||by==='none')xs.forEach(x=>HOME_ITEMS.push({x}));});
   const n=keep?Math.max(HOME_SHOWN,HOME_BATCH):HOME_BATCH;$('hlist').innerHTML='';HOME_SHOWN=0;
@@ -754,7 +789,7 @@ function tileHtml(x){const pct=x.cards?Math.round(100*x.done/x.cards):0;
   return `<div class="pt${x.hidden?' hid':''}" data-n="${esc(x.name)}"><div class="th">${img}</div><div class="bd">
   <div class="nm" title="${esc(x.name)}">${esc(x.name)}</div><div class="pbar"><i style="width:${pct}%"></i></div>
   <div class="meta"><span>${x.done}/${x.cards} card(s)</span>${x.failed?`<span style="color:var(--bad)">${x.failed} failed</span>`:''}<span style="flex:1"></span><span title="last change">${esc(x.updated||'')}</span></div>
-  <div class="meta"><span class="chip st-${x.stage}">${STAGES[x.stage]}</span>${x.busy?`<span class="chip busy">${esc(x.busy)}</span>`:''}${x.engine?`<span class="chip" title="dataset engine">${esc(x.engine)}</span>`:''}<span class="chip" title="the model the LoRA trains on">${esc(x.preset_label||'')}</span>${x.lora_score!=null?`<span class="chip st-scored" title="likeness with the LoRA / without">LoRA ${x.lora_score}${x.base_score!=null?' / '+x.base_score:''}</span>`:''}${x.group?`<span class="chip" title="your group">${esc(x.group)}</span>`:''}</div>
+  <div class="meta"><span class="chip st-${x.stage}">${STAGES[x.stage]}</span>${x.busy?`<span class="chip busy">${esc(x.busy)}</span>`:''}${x.engine?`<span class="chip" title="dataset engine">${esc(x.engine)}</span>`:''}${((x.preset_labels&&x.preset_labels.length)?x.preset_labels:[x.preset_label||'']).map(l=>`<span class="chip" title="a model the LoRA trains on">${esc(l)}</span>`).join('')}${x.lora_score!=null?`<span class="chip st-scored" title="likeness with the LoRA / without">LoRA ${x.lora_score}${x.base_score!=null?' / '+x.base_score:''}</span>`:''}${x.group?`<span class="chip" title="your group">${esc(x.group)}</span>`:''}</div>
   <div class="acts"><button data-a="group" title="Put it in a group of yours (empty = grouped by its LoRA model)">Group</button><button data-a="hide">${x.hidden?'Show':'Hide'}</button></div></div></div>`;}
 function homeMore(n){const box=$('hlist');let grid=box.lastElementChild&&box.lastElementChild.classList.contains('ptiles')?box.lastElementChild:null;const end=Math.min(HOME_ITEMS.length,HOME_SHOWN+(n||HOME_BATCH));
   for(let i=HOME_SHOWN;i<end;i++){const it=HOME_ITEMS[i];
