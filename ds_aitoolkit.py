@@ -227,6 +227,35 @@ def _quantized_file(path):
     return None
 
 
+# Model families for the "Train on" list (2026-12-10): a project can train several
+# models on one dataset, picked family by family (Klein 4B and 9B, MOSS SFT and Base...).
+FAMILIES = [
+    ("klein", "FLUX.2 Klein", ("klein4b", "klein9b")),
+    ("flux3", "FLUX.3", ("flux3",)),
+    ("zimage", "Z-Image", ("zimage_turbo",)),
+    ("qwen", "Qwen-Image", ("qwen_image",)),
+    ("krea", "Krea", ("krea", "krea2_turbo")),
+    ("moss", "MOSS-Image", ("moss", "moss_base")),
+    ("minimax", "MiniMax", ("minimax_image",)),
+    ("ideogram", "Ideogram", ("ideogram4",)),
+    ("sdxl", "SDXL", ("sdxl",)),
+]
+FAMILY_OF = {k: (fid, flabel) for fid, flabel, ks in FAMILIES for k in ks}
+
+
+def normalize_presets(names, fallback=None):
+    """A clean, ordered list of known presets (duplicates and unknown names out);
+    the fallback (the former single 'Train on') when nothing is left."""
+    out = []
+    for n in names or []:
+        n = str(n or "").strip()
+        if n in PRESETS and n not in out:
+            out.append(n)
+    if not out:
+        out = [fallback if fallback in PRESETS else DEFAULT_PRESET]
+    return out
+
+
 DEFAULT_PRESET = "klein4b"
 DEFAULT_STEPS = 1500
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
@@ -275,7 +304,9 @@ def status(cfg):
     raw = (cfg or {}).get("ai_toolkit_dir") or ""
     root = find_root(raw) if raw else None
     out = {"configured": bool(str(raw).strip()), "setting": raw, "root": root,
+           "families": [{"id": fid, "label": fl, "presets": list(ks)} for fid, fl, ks in FAMILIES],
            "presets": [{"name": k, "label": v["label"], "note": v["note"],
+                        "family": FAMILY_OF.get(k, ("other", "Other"))[0],
                         "checkpoint": k in CKPT_MODE, "checkpoint_hint": CKPT_HINT.get(k, ""),
                         "tested": bool(v.get("tested")), "engine": v.get("engine"),
                         "score_engine": engine_for_preset(k, (cfg or {}).get("engines"))}

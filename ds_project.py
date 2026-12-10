@@ -127,6 +127,10 @@ DEFAULT_SETTINGS = {
     # ai-toolkit job, the training and the LoRA score. Preset and steps of the job,
     # and the engine the LoRA is scored on ("" = no score).
     "autopilot": False, "auto_preset": "klein4b", "auto_steps": 1500,
+    # Several models trained on the same dataset, one after the other (2026-12-10):
+    # auto_presets (auto_preset = its first, kept for what reads one model) and a
+    # checkpoint per model (train_checkpoints; sdxl_checkpoint stays the first one's).
+    "auto_presets": [], "train_checkpoints": {},
     # auto_score_engine "auto" = the crispz app of the trained model (crispz-klein for
     # Klein, crispz-studio for Z-Image...: ds_aitoolkit.engine_for_preset)
     "auto_score": True, "auto_score_engine": "auto",
@@ -311,7 +315,9 @@ def list_projects():
                             "lora_score": best["mean_lora"] if best else None,
                             "base_score": best.get("mean_base") if best else None,
                             "autopilot": bool((p.get("settings") or {}).get("autopilot")),
-                            "auto_preset": (p.get("settings") or {}).get("auto_preset") or ""})
+                            "auto_preset": (p.get("settings") or {}).get("auto_preset") or "",
+                            "auto_presets": (p.get("settings") or {}).get("auto_presets")
+                            or [(p.get("settings") or {}).get("auto_preset") or ""]})
     return out
 
 
@@ -472,6 +478,19 @@ def update_settings(p, new):
     import ds_aitoolkit
     if s.get("auto_preset") not in ds_aitoolkit.PRESETS:
         s["auto_preset"] = ds_aitoolkit.DEFAULT_PRESET
+    if "auto_presets" in new or not s.get("auto_presets"):
+        s["auto_presets"] = ds_aitoolkit.normalize_presets(
+            s.get("auto_presets") if "auto_presets" in new else [], s["auto_preset"])
+        if "auto_presets" in new:
+            s["auto_preset"] = s["auto_presets"][0]
+    elif "auto_preset" in new and s["auto_preset"] not in s["auto_presets"]:
+        # the single 'Train on' changed by an older page: it leads the list
+        s["auto_presets"] = [s["auto_preset"]] + [x for x in s["auto_presets"] if x != s["auto_preset"]]
+    ck = s.get("train_checkpoints") if isinstance(s.get("train_checkpoints"), dict) else {}
+    s["train_checkpoints"] = {k: str(v or "").strip().strip('"') for k, v in ck.items()
+                              if k in ds_aitoolkit.PRESETS and str(v or "").strip()}
+    if "train_checkpoints" in new:
+        s["sdxl_checkpoint"] = s["train_checkpoints"].get(s["auto_preset"], "")
     _rebuild_cards(p)
     save(p)
     return p

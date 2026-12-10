@@ -171,6 +171,7 @@ class Autopilot:
                           "log": list(prev.get("log") or []), "started": prev.get("started") or time.time(),
                           "finished": None, "job": prev.get("job"), "result": prev.get("result"),
                           "lot": prev.get("lot"),
+                          "trainings": prev.get("trainings"), "train_idx": prev.get("train_idx") or 0,
                           "queue": queue if queue is not None else list(prev.get("queue") or []),
                           "history": history if history is not None else list(prev.get("history") or [])}
             if resume_at:
@@ -233,13 +234,11 @@ class Autopilot:
     def _run(self, studio, name, resume_at):
         try:
             o = self.state["opts"]
-            order = list(STEPS) if o.get("to_lora", True) else ["dataset"]
-            start = order.index(resume_at) if resume_at in order else 0
-            for step in order[start:]:
-                self._check()
-                getattr(self, "_do_" + step)(studio, name, o)
-            self.state["ok"] = True
             if not o.get("to_lora", True):
+                if resume_at in (None, "dataset"):
+                    self._check()
+                    self._do_dataset(studio, name, o)
+                self.state["ok"] = True
                 # the project's 'Run goes all the way to the LoRA' is off: in a queue
                 # its dataset is rendered and the chain stops there (2026-11-20)
                 for k in STEPS[1:]:
@@ -247,10 +246,7 @@ class Autopilot:
                 self._say("finished: dataset only (the project's 'Run goes all the way to "
                           "the LoRA' is off)")
             else:
-                r = self.state.get("result") or {}
-                self._say("finished: " + (f"LoRA {r.get('lora')}" if r.get("lora") else "LoRA trained")
-                          + (f", likeness {r['mean_lora']} with it, {r['mean_base']} without"
-                             if r.get("mean_lora") is not None else ""))
+                self._chain(studio, name, o, resume_at)
         except Cancelled:
             self.state["ok"] = False
             self.state["error"] = "cancelled"
@@ -268,9 +264,96 @@ class Autopilot:
             self.state.setdefault("history", []).append(
                 {"project": name, "ok": self.state.get("ok"), "error": self.state.get("error"),
                  "job": self.state.get("job"), "result": self.state.get("result"),
+                 "trainings": self.state.get("trainings"),
                  "steps": dict(self.state.get("steps") or {})})
             self._save()
         self._next(studio)
+
+    # One dataset, then one training per model ticked in 'Train on' (2026-12-10): job,
+    # training and score for each, in the list's order. With several models a failed
+    # one is recorded and the next starts (the night goes on); with one model a
+    # failure stops the chain as before. The dataset and its export are done once.
+    def _chain(self, studio, name, o, resume_at):
+        trains = o.get("trainings") or [{"preset": o.get("preset"),
+                                          "checkpoint": o.get("checkpoint") or "",
+                                          "score_engine": o.get("score_engine") or ""}]
+        n = len(trains)
+        ts = self.state.get("trainings")
+        if not ts or len(ts) != n:
+            ts = [{"preset": t["preset"], "status": "pending",
+                   "label": (ds_aitoolkit.PRESETS.get(t["preset"]) or {}).get("label", t["preset"])}
+                  for t in trains]
+            self.state["trainings"] = ts
+        per = ("job", "training", "score")
+        if resume_at in per:
+            first, step_from = int(self.state.get("train_idx") or 0), resume_at
+        else:
+            for step in ("dataset", "export")[("dataset", "export").index(resume_at)
+                                               if resume_at in ("dataset", "export") else 0:]:
+                self._check()
+                getattr(self, "_do_" + step)(studio, name, o)
+            first, step_from = 0, None
+        failed = []
+        for i in range(first, n):
+            t, row = trains[i], ts[i]
+            self.state["train_idx"] = i
+            ot = dict(o, preset=t["preset"], checkpoint=t.get("checkpoint") or "",
+                      score_engine=t.get("score_engine") or "")
+            begin = per.index(step_from) if (i == first and step_from) else 0
+            if begin == 0:
+                for k in per:
+                    self.state["steps"][k] = "pending"
+                self.state["result"] = None
+            if n > 1:
+                self._say(f"model {i + 1}/{n}: {row['label']}")
+            row["status"] = "running"
+            self._save()
+            try:
+                for step in per[begin:]:
+                    self._check()
+                    getattr(self, "_do_" + step)(studio, name, ot)
+                row.update(status="done", job=self.state.get("job"),
+                           result=dict(self.state.get("result") or {}))
+            except Cancelled:
+                row["status"] = "cancelled"
+                raise
+            except Exception as e:
+                if n == 1:
+                    row["status"] = "failed"
+                    raise
+                err = str(e) if isinstance(e, (RuntimeError, ValueError, FileNotFoundError, PermissionError)) \
+                    else f"{type(e).__name__}: {e}"
+                st = self.state.get("step") or "job"
+                self.state["steps"][st] = "failed"
+                row.update(status="failed", error=f"{st}: {err}", job=self.state.get("job"))
+                failed.append(row["label"])
+                self._say(f"{row['label']}: failed at the {st}: {err}"
+                          + ("; next model" if i < n - 1 else ""))
+            self._save()
+        done = [r for r in ts if r.get("status") == "done"]
+        if n > 1:
+            scored = [r for r in done if (r.get("result") or {}).get("mean_lora") is not None]
+            best = max(scored, key=lambda r: r["result"]["mean_lora"], default=None)
+            self.state["result"] = dict(best["result"], preset=best["preset"]) if best else \
+                (dict(done[-1].get("result") or {}) if done else None)
+            for k in per:
+                self.state["steps"][k] = "done" if done else "failed"
+            self._say("models: " + ", ".join(
+                r["label"] + (f" {r['result']['mean_lora']}" if (r.get("result") or {}).get("mean_lora") is not None
+                              else (" failed" if r.get("status") == "failed" else " trained"))
+                for r in ts))
+        if failed:
+            self.state["ok"] = False
+            self.state["error"] = f"{len(failed)} of {n} model(s) failed: {', '.join(failed)}"
+            self._say(f"finished with failures: {self.state['error']}")
+            return
+        self.state["ok"] = True
+        r = self.state.get("result") or {}
+        self._say("finished: " + (f"LoRA {r.get('lora')}" if r.get("lora") else "LoRA trained")
+                  + (f", likeness {r['mean_lora']} with it, {r['mean_base']} without"
+                     if r.get("mean_lora") is not None else "")
+                  + (f" (best of {n}: {(ds_aitoolkit.PRESETS.get(r.get('preset')) or {}).get('label', r.get('preset'))})"
+                     if n > 1 and r.get("preset") else ""))
 
     def _do_dataset(self, studio, name, o):
         self._step("dataset")

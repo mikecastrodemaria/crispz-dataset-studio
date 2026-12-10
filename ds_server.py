@@ -94,6 +94,15 @@ APP_VERSION = "0.2.0"
 _LOG_LOCK = threading.Lock()
 
 
+def _checkpoint_of(s, preset):
+    """The training checkpoint of one model of the project: train_checkpoints, else the
+    former single field (sdxl_checkpoint) when it is the project's first model."""
+    ck = (s.get("train_checkpoints") or {}).get(preset)
+    if ck:
+        return ck
+    return (s.get("sdxl_checkpoint") or "") if preset == s.get("auto_preset") else ""
+
+
 def log(msg):
     with _LOG_LOCK:
         print(ds_term.line(msg), flush=True)
@@ -280,6 +289,8 @@ class Studio:
         for x in out:
             pr = ds_aitoolkit.PRESETS.get(x["auto_preset"] or ds_aitoolkit.DEFAULT_PRESET) or {}
             x["preset_label"] = pr.get("label", x["auto_preset"])
+            x["preset_labels"] = [(ds_aitoolkit.PRESETS.get(k) or {}).get("label", k)
+                                  for k in x.get("auto_presets") or [] if k]
             x["group_label"] = x["group"] or x["preset_label"] or "no model"
             x["busy"] = ("rendering" if x["name"] == running else
                          "autopilot" if x["name"] == auto else
@@ -505,7 +516,8 @@ class Studio:
             p = ds_project.load(p["name"])
         ckpt = data.get("checkpoint")
         if ckpt is None:
-            ckpt = (p.get("settings") or {}).get("sdxl_checkpoint")
+            ckpt = _checkpoint_of(p.get("settings") or {},
+                                  data.get("preset") or (p.get("settings") or {}).get("auto_preset"))
         r = ds_aitoolkit.create_job(p, lot_path, self.config, preset=data.get("preset"),
                                     steps=data.get("steps"), checkpoint=ckpt)
         r["warnings"] = self._similar_warnings(p) + list(r.get("warnings") or [])
@@ -697,25 +709,37 @@ class Studio:
 
     def _autopilot_opts(self, p, engine=None, to_lora=True):
         """to_lora False = the dataset step only (the queue follows each project's
-        'Run goes all the way to the LoRA', 2026-11-20). The training checkpoint is
-        checked here, before a card is rendered."""
+        'Run goes all the way to the LoRA', 2026-11-20). One training per model ticked
+        in 'Train on' (2026-12-10), each with its checkpoint checked here, before a
+        card is rendered, and scored on its own engine."""
         s = p.get("settings") or {}
         if not p.get("reference"):
             raise ValueError(f"'{p['name']}': set a reference photo first")
-        if to_lora:
-            try:
-                ds_aitoolkit.checkpoint_for(s.get("auto_preset") or "klein4b",
-                                            s.get("sdxl_checkpoint"))
-            except (ValueError, FileNotFoundError) as e:
-                raise type(e)(f"'{p['name']}': {e}")
+        presets = ds_aitoolkit.normalize_presets(s.get("auto_presets"), s.get("auto_preset"))
+        choice = str(s.get("auto_score_engine") or "").strip()
+        if not s.get("auto_score", True):
+            choice = ""
+        trainings = []
+        for pr in presets:
+            ck = _checkpoint_of(s, pr)
+            if to_lora:
+                try:
+                    ds_aitoolkit.checkpoint_for(pr, ck)
+                except (ValueError, FileNotFoundError) as e:
+                    raise type(e)(f"'{p['name']}', {ds_aitoolkit.PRESETS[pr]['label']}: {e}")
+            # several models: each is scored on its own app ('auto'); one model keeps
+            # the engine the user chose
+            eng = self._score_engine_for("auto" if choice and len(presets) > 1 else choice, pr)
+            trainings.append({"preset": pr, "checkpoint": ck, "score_engine": eng})
+        first = trainings[0]
         return {"engine": engine or p.get("engine") or None, "to_lora": bool(to_lora),
-                "preset": s.get("auto_preset") or "klein4b",
+                "trainings": trainings,
+                "preset": first["preset"],
                 "steps": int(s.get("auto_steps") or 1500),
-                "score": bool(s.get("auto_score", True)),
-                "score_engine": self._score_engine_for(s.get("auto_score_engine"),
-                                                        s.get("auto_preset") or "klein4b"),
+                "score": bool(choice),
+                "score_engine": first["score_engine"],
                 "keep_best": bool(s.get("auto_keep_best", True)),
-                "checkpoint": s.get("sdxl_checkpoint") or ""}
+                "checkpoint": first["checkpoint"]}
 
     def _score_engine_for(self, choice, preset):
         """'auto' = the engine of Settings that runs the preset's model; '' = no score."""
@@ -734,7 +758,8 @@ class Studio:
     def _gate_check(self, opts_list):
         """Before the first card is rendered: the gated base of every preset asked."""
         root = ds_aitoolkit.find_root(self.config.get("ai_toolkit_dir"))
-        for repo in sorted({ds_aitoolkit.gated_repo_of(o.get("preset")) for o in opts_list} - {None}):
+        presets = {t["preset"] for o in opts_list for t in (o.get("trainings") or [o])}
+        for repo in sorted({ds_aitoolkit.gated_repo_of(pr) for pr in presets} - {None}):
             acc = ds_aitoolkit.check_hf_access(root, repo)
             if acc.get("ok") is False:
                 raise PermissionError(acc["error"])
