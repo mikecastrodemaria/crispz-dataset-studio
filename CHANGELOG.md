@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- GPU safeguards for runs: the models Ollama keeps in memory are unloaded at the start
+  of a run (ollama.unload_before_run, default on); a 'CUDA error' from the engine
+  restarts the engine Dataset Studio started and tries the card again once, a second
+  one stops the run with what holds the GPU (nvidia-smi).
 - Train on several models from one dataset: "Train on" lists the models by family
   (FLUX.2 Klein 4B / 9B, MOSS SFT / Base, Krea dev / Krea 2...), several can be ticked,
   each with its own checkpoint. The dataset is rendered and exported once, then each

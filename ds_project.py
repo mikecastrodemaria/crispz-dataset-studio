@@ -556,6 +556,24 @@ def cards_to_render(p, force=False, only=None):
 # ----------------------------------------------------------------------------
 # The run loop
 # ----------------------------------------------------------------------------
+# What a GPU failure in an engine looks like (torch, the driver, cuBLAS, an OOM).
+_CUDA_ERR = re.compile(r"CUDA error|cudaError|AcceleratorError|CUDA out of memory|CUBLAS_STATUS|"
+                       r"device-side assert", re.I)
+
+
+def _gpu_users_note():
+    """': on the GPU now: <process> <MiB> ...' from nvidia-smi, '' when it is not there."""
+    import subprocess
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
+                              "--format=csv,noheader"], capture_output=True, text=True,
+                             timeout=8).stdout.strip()
+    except Exception:
+        return ""
+    rows = [", ".join(x.strip() for x in l.split(",")) for l in out.splitlines() if l.strip()]
+    return ("; on the GPU now: " + " | ".join(rows)) if rows else ""
+
+
 class Runner:
     """One run at a time per process (the engine serializes the GPU anyway)."""
 
@@ -628,6 +646,7 @@ class Runner:
              swap_engine=False):
         try:
             name = engine_name or p.get("engine") or None
+            self._free_ollama(ollama_cfg)
             self._say(f"engine: checking {name or engines.default}")
             engine, r = engines.ensure(name, swap=swap_engine)
             if not r.get("ok"):
@@ -736,6 +755,44 @@ class Runner:
                   f"model next to the engine loads too slowly: when the run is done, stop "
                   f"the engine and click Re-caption, or pick a smaller vision model")
 
+    def _free_ollama(self, ollama_cfg):
+        """Before a run: the models Ollama keeps in memory leave the GPU to the engine
+        (config ollama.unload_before_run, default on), each said in the log."""
+        cfg = ollama_cfg or {}
+        if cfg.get("unload_before_run", True) is False or not cfg.get("url"):
+            return                               # turned off, or no Ollama in Settings
+        url = cfg["url"] if ds_captions.api_of(cfg) == "ollama" else ds_captions.DEFAULT_URL
+        for m in ds_captions.ollama_loaded(url):
+            if ds_captions.ollama_unload(url, m["name"]):
+                self._say(f"Ollama: {m['name']} ({m['size_vram_gb']} GB) unloaded to leave the "
+                          f"GPU to the engine (it reloads on its next use)")
+            else:
+                self._say(f"WARNING: Ollama keeps {m['name']} ({m['size_vram_gb']} GB) on the GPU "
+                          f"and did not unload it: the engine may run out of memory")
+
+    def _gpu_retry(self, engine, spec, r, idx, ollama_cfg):
+        err = r.get("error") or ""
+        if not engine.started_by_us():
+            raise RuntimeError(f"card {idx:03d}: the GPU failed in engine '{engine.name}' ({err[:160]}); "
+                               f"it was not started by Dataset Studio, restart it yourself"
+                               + _gpu_users_note())
+        self._say(f"card {idx:03d}: the GPU failed ({err[:120]}): restarting {engine.name} and "
+                  f"trying the card again")
+        engine.stop()
+        self._free_ollama(ollama_cfg)
+        lr = engine.launch(wait=True)
+        if not lr.get("ok"):
+            raise RuntimeError(f"card {idx:03d}: restarting {engine.name} after a GPU error failed: "
+                               f"{lr.get('error')}")
+        r2 = engine.edit(spec)
+        if not r2.get("ok") and _CUDA_ERR.search(r2.get("error") or ""):
+            raise RuntimeError(f"card {idx:03d}: the GPU failed again after a restart of {engine.name} "
+                               f"({(r2.get('error') or '')[:160]}); the card's memory is probably "
+                               f"full" + _gpu_users_note())
+        if r2.get("ok"):
+            self._say(f"card {idx:03d}: rendered after the restart")
+        return r2
+
     def _render_card(self, engine, p, card, ref, d, s, ollama_cfg, fresh=False,
                      base_seed=None):
         idx = card["index"]
@@ -777,6 +834,12 @@ class Runner:
             self._say(f"card {idx:03d} try {t}/{n_tries}: rendering (seed {seed})")
             t0 = time.time()
             r = engine.edit(spec)
+            if not r.get("ok") and _CUDA_ERR.search(r.get("error") or ""):
+                # the driver dropped the engine's GPU work (2026-12-11: a 17 GB Ollama
+                # model kept next to the engine filled the 5090, 'CUDA error: unknown
+                # error'); the engine process cannot compute any more: restart it once
+                # and try the card again, else stop with what holds the card
+                r = self._gpu_retry(engine, spec, r, idx, ollama_cfg)
             if not r.get("ok"):
                 card["status"] = "failed"
                 card["error"] = r.get("error") or "engine error"

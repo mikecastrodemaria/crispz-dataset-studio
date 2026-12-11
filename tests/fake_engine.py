@@ -66,6 +66,10 @@ def edit(spec_json):
     if STATE["delay"]:
         time.sleep(STATE["delay"])
     prompt = spec.get("prompt") or ""
+    if STATE.get("cuda_fail"):
+        STATE["cuda_fail"] -= 1
+        return {"ok": False, "protocol": 1, "tool": TOOL, "exit_code": 1,
+                "error": "AcceleratorError: CUDA error: unknown error"}
     if "FAIL" in prompt:
         return {"ok": False, "protocol": 1, "tool": TOOL, "error": "fake refusal: FAIL in prompt", "exit_code": 1}
     inp = spec.get("input")
