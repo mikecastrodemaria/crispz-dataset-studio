@@ -21,9 +21,10 @@
   "ollama": {
     "url": "http://127.0.0.1:11434",
     "model": "",
-    "keep_alive": 0
+    "keep_alive": 0,
+    "unload_before_run": true
   },
-  "_ollama_help": "The vision model of the captions and of the artifact check. Ollama by default. For an OpenAI-compatible server (Unsloth Studio, LM Studio, llama.cpp, vLLM) add \"api\": \"openai\" and \"api_key\": \"sk-...\" to the block, with the server's URL (Unsloth: http://127.0.0.1:8888) and a vision model's id in \"model\"; keep_alive is ignored there.",
+  "_ollama_help": "The vision model of the captions and of the artifact check. Ollama by default. For an OpenAI-compatible server (Unsloth Studio, LM Studio, llama.cpp, vLLM) add \"api\": \"openai\" and \"api_key\": \"sk-...\" to the block, with the server's URL (Unsloth: http://127.0.0.1:8888) and a vision model's id in \"model\"; keep_alive is ignored there. unload_before_run (default true): at the start of a run, the models Ollama keeps in memory are unloaded so the engine has the GPU (a 17 GB model left by another tool made the engine fail with 'CUDA error: unknown error', 2026-12-11); they reload on their next use.",
   "output_dir": "out",
   "date_subfolders": true,
   "_output_help": "Where exports go, the crispz layout: 'output_dir' (relative = next to the app, like the family's default_output_dir 'out', or an absolute path), a YYYY-MM-DD subfolder when 'date_subfolders' is true, then one LOT folder per export, <project>_<YYYYMMDD-HHMMSS>/, holding the NNN.png + NNN.txt pairs, with <lot>.zip beside it. Never overwritten (_2, _3 on a same-second collision). The working files stay in projects/<name>/.",

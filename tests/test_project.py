@@ -556,3 +556,49 @@ def test_ollama_is_skipped_for_the_rest_of_the_run_after_a_timeout(projects, eng
     log = runner.state["log"]
     assert sum("Ollama timed out" in l for l in log) == 1
     assert any("Re-caption" in l and "reminder" in l for l in log)
+
+
+def test_a_gpu_failure_restarts_the_engine_once_then_stops(projects, engines, monkeypatch):
+    """2026-12-11: 'CUDA error: unknown error' (the GPU full with a 17 GB Ollama model
+    next to the engine). The run restarts the engine it started and tries the card
+    again; a second GPU failure stops the run with the reason."""
+    calls = []
+    monkeypatch.setattr(ds_engines.Engine, "started_by_us", lambda self: True)
+    monkeypatch.setattr(ds_engines.Engine, "stop", lambda self, timeout=20: calls.append("stop") or {"ok": True})
+    monkeypatch.setattr(ds_engines.Engine, "launch", lambda self, wait=True: calls.append("launch") or {"ok": True})
+    p = ds_project.create("gpu", engine="fake")
+    ds_project.update_settings(p, {"prompts": ["same person, a", "same person, b"],
+                                   "max_rerolls": 0, "width": 64, "height": 64})
+    ds_project.set_reference(ds_project.load("gpu"), png_bytes(), engine=None)
+    runner = ds_project.RUNNER
+    fake_engine.STATE["cuda_fail"] = 1                      # one failure: recovered
+    assert runner.start("gpu", engines, {}, force=False)["ok"] and runner.wait(60)
+    assert runner.state["ok"] is True and calls == ["stop", "launch"]
+    assert [c["status"] for c in ds_project.load("gpu")["cards"]] == ["done", "done"]
+    assert any("restarting fake" in l for l in runner.state["log"])
+    calls.clear()
+    fake_engine.STATE["cuda_fail"] = 2                      # fails again after the restart
+    assert runner.start("gpu", engines, {}, force=True)["ok"] and runner.wait(60)
+    assert runner.state["ok"] is False and "failed again after a restart" in runner.state["error"]
+    assert calls == ["stop", "launch"]
+    fake_engine.STATE["cuda_fail"] = 0
+
+
+def test_ollama_models_are_unloaded_before_a_run(projects, engines, monkeypatch):
+    unloaded = []
+    monkeypatch.setattr(ds_captions, "ollama_loaded",
+                        lambda url, timeout=4: [{"name": "qwen4-memoire:latest", "size_vram_gb": 17.0}])
+    monkeypatch.setattr(ds_captions, "ollama_unload",
+                        lambda url, name, timeout=30: unloaded.append((url, name)) or True)
+    p = ds_project.create("oll", engine="fake")
+    ds_project.update_settings(p, {"prompts": ["same person, a"], "max_rerolls": 0,
+                                   "width": 64, "height": 64})
+    ds_project.set_reference(ds_project.load("oll"), png_bytes(), engine=None)
+    runner = ds_project.RUNNER
+    cfg = {"url": "http://127.0.0.1:11434"}
+    assert runner.start("oll", engines, cfg, force=False)["ok"] and runner.wait(60)
+    assert unloaded == [("http://127.0.0.1:11434", "qwen4-memoire:latest")]
+    assert any("qwen4-memoire:latest (17.0 GB) unloaded" in l for l in runner.state["log"])
+    unloaded.clear()
+    assert runner.start("oll", engines, dict(cfg, unload_before_run=False), force=True)["ok"] and runner.wait(60)
+    assert unloaded == []

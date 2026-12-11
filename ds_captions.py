@@ -149,6 +149,30 @@ def _describe_openai(image_path, b64, cfg, prompt, timeout):
     return {"ok": True, "caption": text, "model": model}
 
 
+def ollama_loaded(url=DEFAULT_URL, timeout=4):
+    """The models Ollama keeps in memory right now (/api/ps): [{name, size_vram_gb}].
+    Empty when Ollama does not answer."""
+    try:
+        j = _get_json(url, "/api/ps", timeout=timeout)
+    except Exception:
+        return []
+    out = []
+    for m in j.get("models") or []:
+        n = m.get("name") or m.get("model")
+        if n:
+            out.append({"name": n, "size_vram_gb": round((m.get("size_vram") or m.get("size") or 0) / 1e9, 1)})
+    return out
+
+
+def ollama_unload(url, name, timeout=30):
+    """Asks Ollama to drop a model from memory now (keep_alive 0, no prompt)."""
+    try:
+        _ollama(url, {"model": name, "keep_alive": 0}, timeout)
+        return True
+    except Exception:
+        return False
+
+
 def ollama_models(url=DEFAULT_URL, timeout=4):
     """Every installed model (names)."""
     try:
