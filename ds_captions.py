@@ -31,6 +31,23 @@ DESCRIBE = ("Describe this image for an image-generation training caption: one l
             "comma-separated phrases, concrete and visual (framing, pose, expression, "
             "clothing, setting, lighting). No names, no opinions, no preamble.")
 
+# The caption rule of each dataset type (2026-12-12). A LoRA learns what the captions
+# do NOT say: the trigger word takes it. A character's captions describe everything
+# but the face; a style's describe the content and never the style; an object's or an
+# outfit's describe the scene and the people around it, the object named by a plain
+# word only; a concept's describe who and where, never the concept itself.
+TYPE_RULES = {
+    "style": ("Describe only the CONTENT: subjects, objects, setting, composition. Never "
+              "mention the art style, medium, technique, colours, palette, brushwork, "
+              "line work, lighting mood or texture."),
+    "object": ("The main object is already known: name it with one plain word (the object, "
+               "the jacket, the mug...) and do not describe its shape, colours, materials or "
+               "details. Describe everything else: people, pose, setting, angle, lighting."),
+    "concept": ("Describe who and where: the people, their clothing, the setting, the "
+                "framing and the lighting. Do not describe the pose, action or effect that "
+                "the image is about."),
+}
+
 
 TAGS = ("List Danbooru-style tags for this image, for an anime image-generation training "
         "caption: lowercase, comma-separated, spaces instead of underscores. Start with "
@@ -288,7 +305,9 @@ def caption_for(image_path, prompt, project_cfg, ollama_cfg):
     trigger = (project_cfg or {}).get("trigger_word") or ""
     described, warning = None, None
     if source in ("ollama", "both", "tags"):
-        r = describe(image_path, ollama_cfg, prompt=TAGS if source == "tags" else None)
+        rule = TYPE_RULES.get((project_cfg or {}).get("dataset_type"))
+        ask = (TAGS if source == "tags" else DESCRIBE) + (" " + rule if rule else "")
+        r = describe(image_path, ollama_cfg, prompt=ask if (rule or source == "tags") else None)
         if r.get("ok") and source == "tags":
             described = normalize_tags(r["caption"]) or None
             if not described:

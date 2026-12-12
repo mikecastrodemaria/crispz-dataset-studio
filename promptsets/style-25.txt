@@ -1,0 +1,33 @@
+# crispz-dataset-studio prompt set: style, 25 subjects (2026-12-12).
+# For a STYLE dataset: the reference photos show the style (an illustration, a
+# painting, a photo grade), the lines give 25 very different subjects so the LoRA
+# learns the rendering, not one subject. Never name the style in a line: the
+# engine gets "render it in the style of the references" from the dataset type,
+# and the captions must describe the content only (the trigger word carries the style).
+# Coverage: people, animals, objects, interiors, landscapes, cities, food, vehicles,
+# close-ups and wide views, day and night.
+a portrait of an old fisherman with a weathered face and a knitted cap
+a young woman reading a book on a park bench under a tree
+a child flying a kite on a windy hill
+a fox curled up asleep in the snow
+an owl perched on a mossy branch at night
+a horse galloping across a field
+a steaming cup of coffee and a croissant on a cafe table
+a bowl of ramen with chopsticks, seen from above
+a vintage red bicycle leaning against a brick wall
+an old pickup truck parked by a gas station in the desert
+a lighthouse on a rocky cliff above stormy waves
+a mountain lake at sunrise with pine trees
+a narrow street in an old european town with hanging laundry
+a busy night market with lanterns and food stalls
+a cozy living room with a fireplace and an armchair
+a kitchen with copper pans and plants by the window
+a sailboat on a calm sea at sunset
+a futuristic city skyline with flying vehicles
+a dragon resting on a pile of treasure in a cave
+a knight in armor standing in a misty forest
+a group of friends laughing around a campfire
+a musician playing the cello on a small stage
+a bouquet of wildflowers in a glass jar
+a cat sitting on a windowsill watching the rain
+an astronaut floating above the earth

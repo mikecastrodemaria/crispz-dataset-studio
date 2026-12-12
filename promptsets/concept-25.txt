@@ -1,0 +1,30 @@
+# crispz-dataset-studio prompt set: concept, 25 shots (2026-12-12).
+# For a CONCEPT or POSE dataset (a pose, an action, a composition, an effect): the
+# reference photos show it, the Subject field describes it in plain words ("doing a
+# handstand against a wall"). The lines change WHO and WHERE, so the LoRA learns the
+# concept and nothing else. Keep the concept itself out of the lines.
+a young woman in sportswear, plain studio background
+a young man in jeans and a t-shirt, city park, daylight
+an older man with a grey beard, living room, warm light
+a middle-aged woman in office clothes, office lobby, cool light
+a teenage boy in a hoodie, skate park, afternoon sun
+a woman with long braids, beach, golden hour
+a man with a shaved head, gym interior, bright light
+a girl in a school uniform, classroom, window light
+a man in a business suit, rooftop, overcast sky
+a woman in a summer dress, flower field, soft light
+an elderly woman, garden, morning light
+a man in a raincoat, rainy street, evening reflections
+a woman in a winter coat, snowy forest, blue hour
+a dancer in a black leotard, empty theatre stage, spotlight
+a firefighter in uniform, fire station, daylight
+a chef in a white jacket, restaurant kitchen
+a woman in a wetsuit, rocky shore, windy
+a man in hiking gear, mountain trail, bright sky
+a young woman with short red hair, studio, colored gel lights
+a man with curly hair, desert, harsh noon sun
+a cartoon-style robot, futuristic lab
+a knight in armor, castle courtyard
+a superhero in a cape, city skyline at night
+a woman seen from the side, plain white background, soft light
+a man seen from a low angle, urban street, dramatic light

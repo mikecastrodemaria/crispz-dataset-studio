@@ -658,21 +658,66 @@ def test_extra_photos_go_to_the_engine_within_its_limit(projects, engines, monke
     assert any("not sent (turned off" in l for l in runner.status()["log"])
 
 
-def test_a_style_dataset_has_no_face_check(projects, engines):
+def test_a_style_dataset_is_generated_from_the_photos_with_a_look_score(projects, engines):
     p = ds_project.create("style", engine="fake")
-    ds_project.update_settings(p, {"prompts": ["a lighthouse", "a cat"], "threshold": 90,
-                                   "max_rerolls": 2, "dataset_type": "style"})
-    ds_project.set_reference(ds_project.load("style"), png_bytes(), engine=engines.get("fake"))
+    # the type brings its prompt set while the lines are the character set untouched
+    p = ds_project.update_settings(p, {"dataset_type": "style"})
+    assert p["settings"]["promptset"] == "style-25" and len(p["cards"]) == 25
+    assert all(c["scored"] for c in p["cards"])       # no "rear view" guess without a face
+    ds_project.update_settings(p, {"prompts": ["a lighthouse", "a cat seen from behind"],
+                                   "threshold": 90, "max_rerolls": 2, "width": 64, "height": 64})
+    ds_project.set_reference(ds_project.load("style"), [png_bytes(), png_bytes((60, 60, 200))],
+                             engine=engines.get("fake"))
     p = ds_project.load("style")
     assert p["ref_embedding"] is None and not p.get("ref_analysis")
-    n = fake_engine.STATE["faces"]
+    n, g = fake_engine.STATE["faces"], len(fake_engine.STATE["gens"])
     runner = ds_project.RUNNER
     assert runner.start("style", engines, {}, force=False)["ok"] and runner.wait(60)
     p = ds_project.load("style")
     assert fake_engine.STATE["faces"] == n                 # no face call at all
-    assert all(c["status"] == "done" and len(c["tries"]) == 1 and c["scored"] is False
-               for c in p["cards"])
-    assert any("style dataset: no face to check" in l for l in runner.status()["log"])
-    # an unknown type falls back to character
+    specs = fake_engine.STATE["gens"][g:]
+    assert len(specs) == 2 and "input" not in specs[0] and len(specs[0]["refs"]) == 2
+    assert "same art style as the reference" in specs[0]["prompt"]
+    # the look threshold is 0: the score is shown, one try per card
+    assert all(c["status"] == "done" and len(c["tries"]) == 1 and c["scored"]
+               and c["detail"]["method"] == "pillow" for c in p["cards"])
+    assert any("look score" in l for l in runner.status()["log"])
+    # a look floor re-rolls; "edit" makes every card an edit of the main photo
+    ds_project.update_settings(p, {"look_threshold": 100, "make_mode": "edit"})
+    assert runner.start("style", engines, {}, force=True)["ok"] and runner.wait(60)
+    p = ds_project.load("style")
+    assert all(len(c["tries"]) == 3 for c in p["cards"])
+    spec = json.load(open(os.path.join(ds_project.project_dir("style"), "cards", "last_spec.json")))
+    assert spec["input"].endswith("reference.png")
+    # an unknown type falls back to character; hand-edited lines are never replaced
     assert ds_project.update_settings(p, {"dataset_type": "pose"})["settings"]["dataset_type"] \
         == "character"
+    assert ds_project.load("style")["settings"]["prompts"] == ["a lighthouse", "a cat seen from behind"]
+
+
+def test_the_look_score_tells_a_palette_apart(tmp_path):
+    import ds_look
+    from PIL import ImageDraw
+    def pic(name, bg, fg):
+        im = Image.new("RGB", (96, 96), bg)
+        d = ImageDraw.Draw(im)
+        for i in range(0, 96, 12):
+            d.line([(i, 0), (96 - i, 96)], fill=fg, width=2)
+        im.save(tmp_path / name)
+        return str(tmp_path / name)
+    ref = pic("ref.png", (230, 200, 150), (60, 40, 30))
+    same = pic("same.png", (225, 205, 145), (70, 45, 25))
+    other = pic("other.png", (20, 40, 120), (240, 240, 255))
+    sc = ds_look.Scorer([ref], "pillow")
+    a, da = sc.score(same)
+    b, _ = sc.score(other)
+    assert a > 80 > 40 > b and da["closest_photo"] == 1
+    # auto: the colour score for a style; DINO for an object, or a fallback that says
+    # the colour score is a weak judge of an object
+    assert ds_look.Scorer([ref], "auto", dataset_type="style").method == "pillow"
+    said = []
+    sc = ds_look.Scorer([ref], "auto", say=said.append, dataset_type="object")
+    if ds_look.dino_available():
+        assert sc.method == "dino"
+    else:
+        assert sc.method == "pillow" and "weak judge of an object" in said[0]

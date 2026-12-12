@@ -1,0 +1,30 @@
+# crispz-dataset-studio prompt set: outfit, 25 shots (2026-12-12).
+# For an OUTFIT dataset (a garment, a costume, a uniform): the reference photos show
+# the clothes, the Subject field names them ("the red leather biker jacket"). The
+# same outfit is worn by very different people, in different poses, places and light,
+# so the LoRA learns the clothes and not the person who wore them on the reference.
+worn by a young woman, full body, standing, plain grey studio background
+worn by a young man, full body, walking in a city street, daylight
+worn by a middle-aged woman, medium shot, three-quarter view, office lobby
+worn by an older man with a grey beard, medium shot, cafe interior, warm light
+worn by a teenage girl, full body, sitting on stairs, urban stairway
+worn by a tall athletic man, full body, leaning on a railing, seaside, windy
+worn by a woman with curly hair, medium shot, laughing, park, golden hour
+worn by a man with a shaved head, close-up on the chest and shoulders, studio light
+worn by a woman, full body rear view, walking away, autumn trees
+worn by a man, full body, side view, standing at a bus stop, rainy evening
+worn by a young woman, full body, mid stride, crosswalk, harsh noon sun
+worn by an older woman, medium shot, seated on a bench, overcast daylight
+worn by a young man, full body, crouching, empty parking lot, late afternoon
+worn by a woman, medium shot, arms crossed, brick wall, afternoon light
+worn by a man, full body, dancing, night club lights
+worn by a woman, full body, on a rooftop at dusk, city lights behind
+worn by a man, medium shot, holding a coffee cup, kitchen, morning light
+worn by a young woman, full body, snowy street, blue hour
+worn by a man, full body, hands in pockets, train station platform
+worn by a woman, medium shot, looking over the shoulder, forest path
+worn by a man, full body, on a mountain trail, bright sky
+worn by a woman, close-up on the details of the fabric and seams
+laid flat on a bed, seen from above, soft daylight
+on a mannequin in a shop window, evening street reflections
+hanging on a hanger against a white wall, studio light

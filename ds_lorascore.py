@@ -29,6 +29,7 @@ import threading
 
 import ds_project
 import ds_likeness
+import ds_look
 import ds_aitoolkit
 
 DEFAULT_PROMPTS = [
@@ -37,6 +38,22 @@ DEFAULT_PROMPTS = [
     "full body, walking on a beach at sunset, white dress, facing the camera",
     "sitting at a cafe table with a coffee cup, smiling",
 ]
+# Without a face (2026-12-12) the LoRA is scored on the look (ds_look) against the
+# reference photos, with test lines of the dataset's type (the trigger word in front).
+TYPE_PROMPTS = {
+    "style": ["a lighthouse on a rocky cliff above stormy waves",
+              "a portrait of an old fisherman with a knitted cap",
+              "a fox curled up asleep in the snow",
+              "a busy night market with lanterns and food stalls"],
+    "object": ["seen from the front, plain white studio background, soft light",
+               "held in two hands, close-up, neutral background",
+               "on a shelf in a cozy living room, warm lamp light",
+               "on a picnic blanket in a park, summer afternoon"],
+    "concept": ["a young woman in sportswear, plain studio background",
+                "an older man with a grey beard, living room, warm light",
+                "a man in a business suit, rooftop, overcast sky",
+                "a knight in armor, castle courtyard"],
+}
 DEFAULT_SEED = 42
 DEFAULT_SIZE = (832, 1216)
 # the checkpoint each ai-toolkit arch needs on the engine side
@@ -115,12 +132,10 @@ class Scorer:
             p = ds_project.load(name)
             if not p.get("reference"):
                 raise ValueError("the project has no reference photo to score against")
-            if not ds_project.is_character(p):
-                raise ValueError(f"a {p['settings'].get('dataset_type')} dataset has no face to "
-                                 f"score: the LoRA score is the face likeness of a character")
             s = p.get("settings") or {}
             trig = (s.get("trigger_word") or "").strip()
-            lines = [l.strip() for l in (prompts or DEFAULT_PROMPTS) if l and l.strip()]
+            lines = [l.strip() for l in (prompts or TYPE_PROMPTS.get(s.get("dataset_type"))
+                                         or DEFAULT_PROMPTS) if l and l.strip()]
             if not lines:
                 raise ValueError("no test prompt")
             full = [l if not trig or l.lower().startswith(trig.lower()) else f"{trig}, {l}"
@@ -174,6 +189,8 @@ class Scorer:
         return r
 
     def _score(self, engine, ref_emb, path):
+        if getattr(self, "_look", None):
+            return self._look.score(path)
         fr = engine.faces(path)
         if not fr.get("ok"):
             return 0, {"reason": f"faces: {fr.get('error')}"}
@@ -191,7 +208,12 @@ class Scorer:
             if not r.get("ok"):
                 raise RuntimeError(r.get("error"))
             caps = engine.caps(max_age=0) or {}
-            if not (caps.get("supports") or {}).get("faces", True):
+            character = ds_project.is_character(p)
+            self._look = None
+            if not character:
+                self._say(f"{p['settings'].get('dataset_type')} dataset: the LoRA is scored on "
+                          f"the look of its renders against the reference photos")
+            elif not (caps.get("supports") or {}).get("faces", True):
                 raise RuntimeError(f"{engine.name} has no face service: nothing to score with")
             arch = ds_aitoolkit.job_arch(root, job)
             loaded = _model_name(caps.get("model_loaded"))
@@ -207,13 +229,20 @@ class Scorer:
                 raise RuntimeError(why + ("" if can or not switch_model else
                                           " (this engine cannot switch it from here: "
                                           "update it for the protocol's switch_model)"))
-            if ds_project.needs_analysis(p):
-                w = ds_project.refresh_reference_embedding(p, engine)
-                ds_project.save(p)
-                if not p.get("ref_embedding"):
-                    raise RuntimeError(f"reference: {w}")
-            ref_emb = p["ref_embedding"]
             pdir = ds_project.project_dir(name)
+            ref_emb = None
+            if character:
+                if ds_project.needs_analysis(p):
+                    w = ds_project.refresh_reference_embedding(p, engine)
+                    ds_project.save(p)
+                    if not p.get("ref_embedding"):
+                        raise RuntimeError(f"reference: {w}")
+                ref_emb = p["ref_embedding"]
+            else:
+                self._look = ds_look.Scorer(
+                    [os.path.join(pdir, f) for f in ds_project.refs_of(p)],
+                    (p.get("settings") or {}).get("look_method") or "auto", say=self._say,
+                    dataset_type=(p.get("settings") or {}).get("dataset_type"))
             dest = loras_dir or ds_aitoolkit.engine_loras_dir(getattr(engine, "dir", ""))
             if not dest:
                 raise RuntimeError(f"engine '{engine.name}' has no install folder in Settings: "
@@ -293,7 +322,7 @@ class Scorer:
                         row["base"] = base_rows[i - 1]
                     rows.append(row)
                     self.state["done"] += 1
-                    self._say(f"{lo['file']} {i}/{len(prompts)}: likeness "
+                    self._say(f"{lo['file']} {i}/{len(prompts)}: {'look' if self._look else 'likeness'} "
                               f"{'n/s' if sc is None else sc}"
                               + (f" (without: {base_rows[i - 1]['score']})" if base_rows else ""))
                 both = [r for r in rows if r["lora"]["score"] is not None

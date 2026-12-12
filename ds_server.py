@@ -654,7 +654,9 @@ class Studio:
         return {"job": job, "loras": ds_aitoolkit.job_loras(root, job), "engines": engines,
                 "default_engine": default, "hint": self._job_hint(root, job),
                 "copied": (p.get("last_aitk") or {}).get("copied") or [],
-                "default_prompts": ds_lorascore.DEFAULT_PROMPTS,
+                "default_prompts": ds_lorascore.TYPE_PROMPTS.get(
+                    (p.get("settings") or {}).get("dataset_type")) or ds_lorascore.DEFAULT_PROMPTS,
+                "dataset_type": (p.get("settings") or {}).get("dataset_type") or "character",
                 "trigger": (p.get("settings") or {}).get("trigger_word") or "",
                 "scores": [h for h in p.get("lora_scores") or [] if h.get("job") == job]}
 

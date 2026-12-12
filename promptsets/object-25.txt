@@ -1,0 +1,30 @@
+# crispz-dataset-studio prompt set: object, 25 shots (2026-12-12).
+# For an OBJECT dataset (a product, a prop, a vehicle, a toy): the reference photos
+# show the object, the Subject field names it in a few plain words ("the blue ceramic
+# mug with a white handle") and is put in front of every line. The lines vary the
+# angle, distance, place, light and use, never the object itself.
+seen from the front, centered, plain white studio background, soft even light
+seen from a three-quarter angle, light grey seamless background, product photo
+seen from the side, dark background, dramatic rim light
+seen from above, flat lay on a wooden table, morning window light
+close-up on its details and materials, shallow depth of field
+held in two hands, close-up, neutral background
+on a kitchen counter next to a window, natural daylight
+on a desk in a modern office, laptop in the background, cool light
+on a shelf in a cozy living room, warm lamp light
+on a picnic blanket in a park, summer afternoon
+on a rock by a river, outdoor, overcast light
+in the snow, winter morning, cold blue light
+on a cafe terrace table, city street blurred behind
+being used by a young woman, medium shot, indoor
+being used by an older man, medium shot, outdoor
+next to everyday objects for scale, top view, plain background
+small in the frame, wide shot of a bright minimalist room
+at night under a single spotlight, black background
+reflected on a glossy black surface, studio light
+on a beach towel, sand and sea in the background, harsh noon sun
+in a shop window display, evening street reflections
+in the back of a car on the passenger seat, daylight
+on a workbench in a garage, tools around it
+in soft focus in the foreground, a garden behind
+two of them side by side, plain background, studio light
