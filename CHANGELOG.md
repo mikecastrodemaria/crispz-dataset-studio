@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Dataset Studio runs in its own `.venv`, made on the first start by `run.bat` /
+  `run.sh` (through `install.bat auto` / `install.sh auto`). It no longer borrows
+  crispz-klein's or crispz-flux3's venv, except as a last resort with a WARNING.
+  `install.bat` offers DINOv2 for the look score (`requirements-look.txt`, CPU torch,
+  about 250 MB), `install.bat look` adds it any time. The start banner says which
+  Python runs and whether DINOv2 is there; the Look score menu says it too.
 - The dataset type now drives the whole chain (style, object, concept):
   - prompt sets `style-25`, `object-25`, `outfit-25` and `concept-25`; changing the type
     loads its set when the lines are the previous set untouched;

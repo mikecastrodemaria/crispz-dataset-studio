@@ -912,6 +912,10 @@ $('hlist').onclick=async e=>{const g=e.target.closest('.grp');if(g){const col=ne
 // ---------- boot ----------
 // ?project=<name>: open that project (tools/send_to_studio.py, the IrfanView key);
 // otherwise the project list comes first, the engines are asked in the background.
+// DINOv2 installed or not (install.bat look): said in the Look score menu itself
+api('info').then(r=>{if(!r.ok)return;const o=$('lookMethod').querySelector('option[value="dino"]');const a=$('lookMethod').querySelector('option[value="auto"]');
+  if(!r.look_dino){o.textContent='DINOv2: not installed (install.bat look), falls back';a.textContent='auto: colour and texture (DINOv2 not installed)';}
+  else{o.textContent='DINOv2 (shapes, installed)';}});
 (async()=>{hfill();let want=null;try{want=new URLSearchParams(location.search).get('project');}catch(e){}
   if(want){document.body.classList.remove('home');showLoading('Opening '+want+'...');}
   const ps=await api('promptsets');(ps.promptsets||[]).forEach(p=>{const o=document.createElement('option');o.value=p.name;o.textContent=`${p.name} (${p.count})`;$('psSel').appendChild(o);});

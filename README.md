@@ -195,15 +195,25 @@ The model loads at the first image, so the first card of a session is slow.
 
 ## Install and run
 
-Server: Python stdlib. Dependency: Pillow. `run.bat` reuses a family venv when it
-finds one next door (`../crispz-klein/.venv`), else `install.bat` makes a `.venv`.
+Server: Python stdlib. Dependency: Pillow. Dataset Studio runs in its own `.venv`:
+`run.bat` (`run.sh`) makes it on the first start through `install.bat auto`
+(Python 3.13 to 3.10), then uses it every time. It never installs anything in an
+engine's venv; an engine's venv is used only when the `.venv` cannot be made, with a
+WARNING (until 2026-12-12 it borrowed `../crispz-klein/.venv` silently, so what the
+look score could do depended on which engine was installed).
+
+Optional, for the look score of object and concept datasets: DINOv2-small, CPU torch
+and transformers (`requirements-look.txt`, about 250 MB, the GPU stays with the
+engine). `install.bat` asks; `install.bat look` adds it any time. The start banner
+says which Python runs and whether the look score has DINOv2.
 
 ```bash
 run.bat                 # http://127.0.0.1:8780
+install.bat look        # add DINOv2 to the .venv
 python ds_server.py --port 8780 --no-browser
 ```
 
-Tests (CPU, a fake engine, no model): `python -m pytest tests -q` (27 tests).
+Tests (CPU, a fake engine, no model): `python -m pytest tests -q`.
 
 ## Dataset types
 
@@ -226,8 +236,8 @@ untouched.
 The look score compares a card with every reference photo and keeps the best match.
 "auto" uses the built-in colour and texture score for a style and DINOv2-small
 (`facebook/dinov2-small`) for an object or a concept. DINOv2 needs
-`pip install torch transformers` in Dataset Studio's Python (not in
-requirements.txt); without them the colour score is used and the log says it is a
+`install.bat look` (`./install.sh look`: CPU torch and transformers in Dataset
+Studio's `.venv`, see Install and run); without them the colour score is used and the log says it is a
 weak judge of an object (it follows the background). Look min defaults to 0: the
 score is shown, nothing is re-rolled until you pick a floor after a first batch.
 
