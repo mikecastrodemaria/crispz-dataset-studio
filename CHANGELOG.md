@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- The dataset type now drives the whole chain (style, object, concept):
+  - prompt sets `style-25`, `object-25`, `outfit-25` and `concept-25`; changing the type
+    loads its set when the lines are the previous set untouched;
+  - cards are new images generated from the reference photos (gen with refs) when the
+    engine can, with the type's instruction after the line ("same art style as the
+    reference", "exactly the object shown"); "Cards from" switches back to edits;
+  - a look score (`ds_look.py`) replaces the face likeness: colour and texture for a
+    style, DINOv2-small for an object or a concept when torch is installed; "Look min"
+    re-rolls under a floor (0 = shown only). The LoRA score uses it too, with test
+    lines of the type;
+  - the vision model's caption rule follows the type (a style's captions never name the
+    style, an object's never describe it, a concept's never describe the concept);
+  - the ai-toolkit job gets `content_or_style` (style / content) and rank 32 for a style.
+  - The "rear view" / "eyes closed" guess that skips the score applies to characters
+    only.
 - Up to 4 reference photos per project, shown as thumbnails (the fewer, the bigger).
   Drop, paste, the file dialog and the path field (paths split by ;) add one or several
   photos; each thumbnail can become the main photo or be removed, "clear all" starts a

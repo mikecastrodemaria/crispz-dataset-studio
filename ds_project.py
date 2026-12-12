@@ -42,6 +42,7 @@ import zipfile
 import threading
 
 import ds_likeness
+import ds_look
 import ds_captions
 import ds_quality
 
@@ -120,6 +121,11 @@ DEFAULT_SETTINGS = {
     # reference photos; "style", "object" and "concept" have no face to score. And
     # whether the reference photos after the first go to the engine as extra refs.
     "dataset_type": "character", "refs_extra": True,
+    # Without a face (style, object, concept): how a card is made, "auto" = a new image
+    # generated from the reference photos when the engine can (gen op with refs), else
+    # an edit of the main photo; "edit" = always an edit. And the look score (ds_look):
+    # its method and the floor under which a try is re-rolled (0 = shown only).
+    "make_mode": "auto", "look_method": "auto", "look_threshold": 0,
     # The engine's checkpoint for this project (spec.model, the protocol's per-call
     # switch: klein calls set_zimage_model). Empty = the engine's own setting. Added
     # on 2026-10-29 so a dataset can run on klein-4B while the user's app stays on 9B.
@@ -160,11 +166,14 @@ NOSCORE_WORDS = ("rear view", "from behind", "walking away", "back to the camera
                  "eyes closed", "face hidden", "facing away")
 
 
-def split_line(prompt):
-    """(text without the mark, scored: bool, reason or None)."""
+def split_line(prompt, guess=True):
+    """(text without the mark, scored: bool, reason or None). guess=False (a dataset
+    with no face) keeps only the explicit #noscore mark."""
     t = (prompt or "").strip()
     if t.lower().endswith(NOSCORE_MARK):
         return t[:-len(NOSCORE_MARK)].rstrip(" ,"), False, "marked #noscore"
+    if not guess:
+        return t, True, None
     low = t.lower()
     for w in NOSCORE_WORDS:
         if w in low:
@@ -419,7 +428,7 @@ def _rebuild_cards(p):
     cards = []
     for i, prompt in enumerate(p["settings"].get("prompts") or [], start=1):
         c = old.get(i)
-        _, scored, _ = split_line(prompt)
+        _, scored, _ = split_line(prompt, guess=is_character(p))
         if c and c.get("prompt") == prompt:
             c["scored"] = scored
             cards.append(c)
@@ -435,6 +444,7 @@ def update_settings(p, new):
     """Applies a settings dict from the UI. Changing the prompt set reloads its
     lines; editing 'prompts' directly wins over 'promptset'."""
     s = p["settings"]
+    old_type = s.get("dataset_type") or "character"
     # Picking a prompt set ALWAYS reloads its lines (even under the same name: the
     # lines may have been edited by hand since, which is exactly when the user picks
     # the set again to get them back, 2026-10-29).
@@ -462,6 +472,28 @@ def update_settings(p, new):
     if s.get("dataset_type") not in DATASET_TYPES:
         s["dataset_type"] = "character"
     s["refs_extra"] = bool(s.get("refs_extra", True))
+    if s.get("make_mode") not in ("auto", "edit"):
+        s["make_mode"] = "auto"
+    if s.get("look_method") not in ds_look.METHODS:
+        s["look_method"] = "auto"
+    try:
+        s["look_threshold"] = max(0, min(100, int(s.get("look_threshold") or 0)))
+    except (TypeError, ValueError):
+        s["look_threshold"] = 0
+    # A new dataset type brings its own prompt set, when the lines are still the
+    # previous type's set untouched (hand-edited lines are never replaced)
+    if s["dataset_type"] != old_type and s.get("promptset") == TYPE_SETS.get(old_type) \
+            and "promptset" not in new:
+        try:
+            untouched = s.get("prompts") == load_promptset(s["promptset"])
+        except FileNotFoundError:
+            untouched = False
+        if untouched:
+            try:
+                s["prompts"] = load_promptset(TYPE_SETS[s["dataset_type"]])
+                s["promptset"] = TYPE_SETS[s["dataset_type"]]
+            except FileNotFoundError:
+                pass
     s["artifact_check"] = bool(s.get("artifact_check"))
     try:
         s["copy_stop"] = max(0, min(30, int(s.get("copy_stop") if s.get("copy_stop")
@@ -521,6 +553,18 @@ REF_CONSISTENCY = 0.4
 # What the dataset is about (2026-12-12). Only a character has a face to check: the
 # other types render without the likeness (one try per card, said once per run).
 DATASET_TYPES = ("character", "style", "object", "concept")
+TYPE_SETS = {"character": "character-25", "style": "style-25", "object": "object-25",
+             "concept": "concept-25"}
+# What the engine is told about the reference photos, after the line (engine_prompt).
+# A character needs nothing: the edit keeps the face of the input.
+TYPE_GUIDE = {
+    "style": ("Render it in exactly the same art style as the reference image(s): same "
+              "medium, line work, brushwork, colour palette, lighting and texture. Do not "
+              "copy the subject or the composition of the reference."),
+    "object": ("It must be exactly the one shown in the reference image(s): same shape, "
+               "proportions, colours, materials and details."),
+    "concept": "Follow the concept shown in the reference image(s) exactly.",
+}
 
 
 def refs_of(p):
@@ -731,6 +775,37 @@ def refresh_reference_embedding(p, engine):
     return "; ".join(warns) or None
 
 
+def score_floor(s):
+    """The score under which a try is re-rolled: the likeness threshold for a
+    character, the look threshold for the other types."""
+    s = s or {}
+    if (s.get("dataset_type") or "character") == "character":
+        return int(s.get("threshold") or 0)
+    return int(s.get("look_threshold") or 0)
+
+
+def _call(engine, spec):
+    """A card's engine call: gen when the spec has no input image, else edit."""
+    return engine.edit(spec) if spec.get("input") else engine.gen(spec)
+
+
+def _gen_size(ref_path, s):
+    """width x height of a generated card: the project's size, or with size_mode
+    "reference" the main photo's shape at the project's pixel count, 16 px steps."""
+    w, h = int(s.get("width") or 1024), int(s.get("height") or 1024)
+    if s.get("size_mode") != "reference":
+        return w, h
+    try:
+        from PIL import Image
+        with Image.open(ref_path) as im:
+            rw, rh = im.size
+    except Exception:
+        return w, h
+    area = w * h
+    k = (area / float(rw * rh)) ** 0.5
+    return max(256, int(round(rw * k / 16)) * 16), max(256, int(round(rh * k / 16)) * 16)
+
+
 def cards_to_render(p, force=False, only=None):
     out = []
     for c in p["cards"]:
@@ -844,14 +919,26 @@ class Runner:
             p["engine"] = engine.name
             caps = engine.caps() or {}
             sup = caps.get("supports") or {}
-            if not sup.get("edit", True):
+            # A dataset without a face: a new image generated from the reference photos
+            # (gen op with refs: klein and flux3 take several) rather than an edit of
+            # the main photo, which keeps its subject and layout (2026-12-12)
+            st = p["settings"]
+            self._gen = (not is_character(p) and st.get("make_mode", "auto") == "auto"
+                         and "gen" in (caps.get("ops") or []) and bool(sup.get("refs")))
+            if not is_character(p) and st.get("make_mode", "auto") == "auto" and not self._gen:
+                self._say(f"{caps.get('tool') or engine.name} cannot generate from reference "
+                          f"images (gen with refs): every card is an edit of the main photo")
+            if not sup.get("edit", True) and not self._gen:
                 raise RuntimeError(f"{caps.get('tool')} does not support the edit op: it is text "
                                    f"to image only and cannot render dataset cards. Render "
                                    f"with an engine that edits (klein, flux3, qwen-edit), or "
                                    f"clone a finished project with 'keep the renders'")
             if not is_character(p):
-                self._say(f"{p['settings'].get('dataset_type')} dataset: no face to check, "
-                          f"every card is rendered once without a likeness score")
+                lt = int(st.get("look_threshold") or 0)
+                self._say(f"{st.get('dataset_type')} dataset: no face to check, each card gets "
+                          f"a look score against the reference photos"
+                          + (f" (re-rolled under {lt})" if lt else " (shown only, no re-roll)")
+                          + (": cards generated from the photos" if self._gen else ""))
             elif not sup.get("faces", True):
                 self._say("WARNING: this engine has no face service (insightface "
                           "missing?): likeness scores will all be 0")
@@ -880,6 +967,14 @@ class Runner:
             elif extra:
                 self._say("extra reference photos not sent (turned off in the project)"
                           + (": they only refine the identity score" if is_character(p) else ""))
+            self._look = None
+            if not is_character(p):
+                self._look = ds_look.Scorer([os.path.join(d, f) for f in refs_of(p)],
+                                            s.get("look_method") or "auto", say=self._say,
+                                            dataset_type=s.get("dataset_type"))
+            if self._gen:
+                # gen has no input image: every photo goes as a reference
+                self._extra = [ref] + self._extra if s.get("refs_extra", True) else [ref]
             self._copy_streak = 0
             self._copy_stop = None
             self._fail_streak = []
@@ -992,7 +1087,7 @@ class Runner:
         if not lr.get("ok"):
             raise RuntimeError(f"card {idx:03d}: restarting {engine.name} after a GPU error failed: "
                                f"{lr.get('error')}")
-        r2 = engine.edit(spec)
+        r2 = _call(engine, spec)
         if not r2.get("ok") and _CUDA_ERR.search(r2.get("error") or ""):
             raise RuntimeError(f"card {idx:03d}: the GPU failed again after a restart of {engine.name} "
                                f"({(r2.get('error') or '')[:160]}); the card's memory is probably "
@@ -1006,25 +1101,32 @@ class Runner:
         idx = card["index"]
         card.update({"status": "rendering", "error": "", "warnings": []})
         best = None
-        text, scored, why = split_line(card["prompt"])
         character = is_character(p)
-        if not character:
-            scored, why = False, f"{s.get('dataset_type')} dataset"
+        text, scored, why = split_line(card["prompt"], guess=character)
         card["scored"] = scored
         n_tries = (1 + int(s.get("max_rerolls") or 0)) if scored else 1
-        if not scored and character:
+        if not scored:
             self._say(f"card {idx:03d}: unscored ({why}): one try, kept as is")
         prompt = engine_prompt(card["prompt"], s)
+        if not character and TYPE_GUIDE.get(s.get("dataset_type")):
+            prompt = f"{prompt.rstrip(' .,')}. {TYPE_GUIDE[s['dataset_type']]}"
+        gen = bool(getattr(self, "_gen", False))
+        floor = score_floor(s)
         model = (s.get("model") or "").strip()
         self._drop_stale_tries(card, d, prompt, model, fresh)
         for t in range(1, n_tries + 1):
             if self.cancel_flag and t > 1:
                 break
             seed = (base_seed + t - 1) if base_seed is not None else random.randint(0, 2 ** 31 - 1)
-            spec = {"prompt": prompt, "input": ref, "refs": [ref] + list(getattr(self, "_extra", [])),
-                    "seed": seed,
-                    "out_dir": os.path.join(d, "cards")}
-            if s.get("size_mode") != "reference":
+            if gen:
+                spec = {"prompt": prompt, "refs": list(self._extra), "seed": seed,
+                        "out_dir": os.path.join(d, "cards")}
+                spec["width"], spec["height"] = _gen_size(ref, s)
+            else:
+                spec = {"prompt": prompt, "input": ref,
+                        "refs": [ref] + list(getattr(self, "_extra", [])), "seed": seed,
+                        "out_dir": os.path.join(d, "cards")}
+            if s.get("size_mode") != "reference" and not gen:
                 spec["width"], spec["height"] = int(s["width"]), int(s["height"])
             if s.get("fast"):
                 if s["fast"] == "off" or getattr(self, "_tool", "") in FAST_TOOLS:
@@ -1045,7 +1147,7 @@ class Runner:
                 spec["detail_faces"] = bool(s["detail_faces"])
             self._say(f"card {idx:03d} try {t}/{n_tries}: rendering (seed {seed})")
             t0 = time.time()
-            r = engine.edit(spec)
+            r = _call(engine, spec)
             if not r.get("ok") and _CUDA_ERR.search(r.get("error") or ""):
                 # the driver dropped the engine's GPU work (2026-12-11: a 17 GB Ollama
                 # model kept next to the engine filled the 5090, 'CUDA error: unknown
@@ -1082,7 +1184,8 @@ class Runner:
                             pass
             fr = engine.faces(dst) if character else {"ok": False}
             if not character:
-                score, detail = 0, {"reason": f"{s.get('dataset_type')} dataset: no face score"}
+                score, detail = (self._look.score(dst) if getattr(self, "_look", None)
+                                 else (0, {"reason": "no look scorer"}))
             elif fr.get("ok"):
                 score, detail = ds_likeness.score(p.get("ref_embedding"), fr.get("faces"))
             else:
@@ -1095,8 +1198,8 @@ class Runner:
                   "score": score, "detail": detail, "prompt": prompt, "model": model,
                   "flags": flags, "time_s": round(time.time() - t0, 1)}
             card["tries"].append(tr)
-            self._say(f"card {idx:03d} try {t}: likeness {score} "
-                      f"({detail.get('reason') or 'cos ' + str(detail.get('cosine'))}), "
+            self._say(f"card {idx:03d} try {t}: {'likeness' if character else 'look'} {score} "
+                      f"({detail.get('reason') or ('cos ' + str(detail.get('cosine')) if character else detail.get('method', '') + ', closest photo ' + str(detail.get('closest_photo')))}), "
                       f"{tr['time_s']} s" + (f"; FLAGGED: {'; '.join(flags)}" if flags else ""))
             if any(f.startswith("looks like the reference copied back") for f in flags):
                 self._copy_streak = getattr(self, "_copy_streak", 0) + 1
@@ -1114,7 +1217,7 @@ class Runner:
             # the best try: an unflagged one first, then the score
             if best is None or (not flags, score) > (not best.get("flags"), best["score"]):
                 best = tr
-            if not scored or (score >= int(s.get("threshold") or 0) and not flags):
+            if not scored or (score >= floor and not flags):
                 break
             if getattr(self, "_copy_stop", None):
                 break
@@ -1128,9 +1231,9 @@ class Runner:
             card["warnings"].append("kept try is flagged: " + "; ".join(best["flags"]))
         if not scored:
             card["detail"] = dict(best["detail"], unscored=why)
-        elif best["score"] < int(s.get("threshold") or 0):
+        elif best["score"] < floor:
             card["warnings"].append(f"best of {len(card['tries'])} tries is below the "
-                                    f"threshold ({best['score']} < {s.get('threshold')}): "
+                                    f"threshold ({best['score']} < {floor}): "
                                     f"review it")
         text = resolved_text(os.path.join(d, best["file"]), text, s)
         cap = ds_captions.caption_for(os.path.join(d, best["file"]), text,

@@ -10,7 +10,9 @@
 
 ## What it does
 
-1. Drop a reference photo (only its main face matters).
+1. Pick the dataset type (Character, Style, Object, Concept), then drop 1 to 4
+   reference photos (see "Dataset types" below). For a character only the main face
+   of each photo matters.
 2. Pick a prompt set (25 shots: framing, angles, expressions, poses, places, light), or
    edit the lines.
 3. Run. For every line the engine edits the reference with that instruction, the
@@ -202,6 +204,32 @@ python ds_server.py --port 8780 --no-browser
 ```
 
 Tests (CPU, a fake engine, no model): `python -m pytest tests -q` (27 tests).
+
+## Dataset types
+
+The type, chosen above the reference photos, changes five things:
+
+| | Character | Style | Object (outfit) | Concept (pose) |
+|---|---|---|---|---|
+| Reference photos | the face, 1 to 4 photos averaged | the style | the object or the clothes | the pose or effect |
+| Prompt set | `character-25` | `style-25`: 25 very different subjects | `object-25` or `outfit-25` (the same thing on different people) | `concept-25`: different people and places |
+| Cards | edits of the main photo | new images generated from the photos (gen with refs, klein and flux3), or edits | same | same |
+| Score | face likeness (ArcFace) | look score (`ds_look.py`) | look score | look score |
+| Captions (vision model) | everything but the face | the content, never the style | everything but the object's details | who and where, never the concept |
+| ai-toolkit job | rank 16 | rank 32, `content_or_style: style` | rank 16, `content_or_style: content` | rank 16 |
+
+The Subject field names the object or the concept ("the red leather biker jacket") and
+goes in front of every line; the trigger word replaces it in the captions. Changing
+the type loads its prompt set while the lines are still the previous type's set
+untouched.
+
+The look score compares a card with every reference photo and keeps the best match.
+"auto" uses the built-in colour and texture score for a style and DINOv2-small
+(`facebook/dinov2-small`) for an object or a concept. DINOv2 needs
+`pip install torch transformers` in Dataset Studio's Python (not in
+requirements.txt); without them the colour score is used and the log says it is a
+weak judge of an object (it follows the background). Look min defaults to 0: the
+score is shown, nothing is re-rolled until you pick a floor after a first batch.
 
 ## Likeness scale
 

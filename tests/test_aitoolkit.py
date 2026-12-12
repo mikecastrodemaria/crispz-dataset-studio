@@ -409,6 +409,26 @@ def test_lora_score_over_http(studio, tmp_path, monkeypatch):  # noqa: F811
     assert next(h for h in t["scores"] if h["final"])["mean_base"] is None
 
 
+def test_a_style_lora_is_scored_on_its_look(studio, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(ds_lorascore, "SCORER", ds_lorascore.Scorer())
+    root, klein, job = _score_setup(studio, tmp_path)
+    post(studio, "project_settings", {"name": "p", "settings": {"dataset_type": "style"}})
+    t = post(studio, "lora_targets", {"name": "p"})
+    assert t["default_prompts"] == ds_lorascore.TYPE_PROMPTS["style"] and t["dataset_type"] == "style"
+    n, g = fake_engine.STATE["faces"], len(fake_engine.STATE["gens"])
+    assert post(studio, "lora_score", {"name": "p", "engine": "fake",
+                                       "files": [job + ".safetensors"]})["ok"]
+    s = _wait_score()
+    assert s["ok"] is True, s
+    assert fake_engine.STATE["faces"] == n                  # no face service needed
+    specs = fake_engine.STATE["gens"][g:]
+    assert specs[0]["prompt"] == "ohwx character, " + ds_lorascore.TYPE_PROMPTS["style"][0]
+    h = post(studio, "lora_targets", {"name": "p"})["scores"][0]
+    assert h["rows"][0]["lora"]["detail"]["method"] == "pillow"
+    # the fake LoRA paints the reference's green: closer than the grey base render
+    assert h["mean_lora"] > h["mean_base"]
+
+
 def test_lora_score_refuses_a_wrong_model_or_a_skipped_lora(studio, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(ds_lorascore, "SCORER", ds_lorascore.Scorer())
     root, klein, job = _score_setup(studio, tmp_path)
@@ -1082,3 +1102,26 @@ def test_one_dataset_several_models_trained_in_turn(studio, tmp_path, monkeypatc
     assert row["auto_presets"] == ["klein4b", "moss"] and len(row["preset_labels"]) == 2
     _, _, body = get(studio, "/")
     assert b"function renderTrainList" in body and b"hgroupsOf" in body
+
+
+def test_the_dataset_type_sets_the_job_and_the_caption_rule(tmp_path):
+    ch = ds_aitoolkit.build_config("j", "/d", "klein4b", 1500, None, ["tok, a"], [1024])
+    assert "linear: 16" in ch and "content_or_style:" not in ch
+    st = ds_aitoolkit.build_config("j", "/d", "klein4b", 1500, None, ["tok, a"], [1024],
+                                   dataset_type="style")
+    assert "linear: 32" in st and "linear_alpha: 32" in st
+    assert 'content_or_style: "style"' in st and "# Dataset type: style" in st
+    ob = ds_aitoolkit.build_config("j", "/d", "klein4b", 1500, None, ["tok, a"], [1024],
+                                   dataset_type="object")
+    assert 'content_or_style: "content"' in ob and "linear: 16" in ob
+    # the vision model is told what NOT to describe
+    img = tmp_path / "c.png"
+    Image.new("RGB", (8, 8), (200, 50, 50)).save(img)
+    o = _FakeOllama("a lighthouse on a cliff, stormy sea")
+    r = ds_captions.caption_for(str(img), "a lighthouse", {"caption_source": "ollama",
+                                "trigger_word": "tok", "dataset_type": "style"}, {"url": o.url})
+    assert r["caption"] == "tok, a lighthouse on a cliff, stormy sea"
+    assert "Never mention the art style" in _FakeOllama.last_prompt
+    ds_captions.caption_for(str(img), "x", {"caption_source": "ollama"}, {"url": o.url})
+    assert _FakeOllama.last_prompt == ds_captions.DESCRIBE
+    o.srv.shutdown()
