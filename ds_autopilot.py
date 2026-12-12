@@ -452,6 +452,15 @@ class Autopilot:
                                                  f"Settings: add {pr.get('engine', 'its crispz app')} "
                                                  f"to score the LoRA") + ")")
             return
+        try:
+            proj = ds_project.load(name)
+        except Exception:
+            proj = None
+        if proj is not None and not ds_project.is_character(proj):
+            self.state["steps"]["score"] = "skipped"
+            self._say(f"score: skipped ({proj['settings'].get('dataset_type')} dataset: the "
+                      f"score is a face likeness, for a character only)")
+            return
         job = self.state.get("job")
         t = studio.op("lora_targets", {"name": name, "job": job})
         if not t.get("ok"):

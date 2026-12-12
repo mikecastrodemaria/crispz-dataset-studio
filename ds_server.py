@@ -25,7 +25,9 @@ Ops:
   project_new {name, engine?, promptset?}
   project_get {name}
   project_settings {name, settings}     update settings / prompts
-  set_reference {name, data (base64) | path (a local file)}
+  set_reference {name, data (base64, or a list) | path (a local file, or a list),
+                 mode: add | replace}    up to 4 reference photos, the first is the main one
+  reference_edit {name, action: remove | main | clear, index}
   run {name, force?, only?, engine?}    start the run thread
   cancel {}
   status {}                             the run state (poll)
@@ -63,6 +65,7 @@ Ops:
 """
 
 import os
+import re
 import sys
 import json
 import time
@@ -320,30 +323,51 @@ class Studio:
         return {"project": p}
 
     def op_set_reference(self, data):
+        """One photo or several (data: a data URL or a list; path: a file, a list, or
+        paths split by ';' or new lines). mode "add" appends to the set (the page),
+        "replace" (the default) starts a new identity."""
         p = self._project(data)
-        path = str(data.get("path") or "").strip().strip('"')
-        if path:
+        paths = data.get("paths") or data.get("path") or []
+        if isinstance(paths, str):
+            paths = re.split(r"[;\n]+", paths)
+        paths = [str(x).strip().strip('"') for x in paths if str(x).strip().strip('"')]
+        blobs = []
+        if paths:
             # Everything is local: a path typed in the page is read by the server. This
             # is the route that works when the browser cannot open a file dialog (the
             # desktop app's embedded pane, 2026-10-29).
-            if not os.path.isfile(path):
-                raise FileNotFoundError(f"no such file: {path}")
-            with open(path, "rb") as fh:
-                blob = fh.read()
+            for path in paths:
+                if not os.path.isfile(path):
+                    raise FileNotFoundError(f"no such file: {path}")
+                with open(path, "rb") as fh:
+                    blobs.append(fh.read())
         else:
-            raw = data.get("data") or ""
-            if "," in raw[:64] and raw.startswith("data:"):
-                raw = raw.split(",", 1)[1]
-            blob = base64.b64decode(raw)
-        if not blob:
+            raws = data.get("datas") or data.get("data") or ""
+            for raw in raws if isinstance(raws, list) else [raws]:
+                raw = raw or ""
+                if "," in raw[:64] and raw.startswith("data:"):
+                    raw = raw.split(",", 1)[1]
+                blobs.append(base64.b64decode(raw))
+        if not any(blobs):
             raise ValueError("empty image")
+        mode = "add" if data.get("mode") == "add" else "replace"
         engine = self._engine_or_none(p.get("engine") or None)
-        p, warn = ds_project.set_reference(p, blob, engine)
-        msg = None
-        if engine is None:
-            msg = ("reference saved; the engine is not running, its face will be "
-                   "analysed at the start of the run")
+        p, warn = ds_project.set_reference(p, blobs, engine, mode=mode)
+        n = len(ds_project.refs_of(p))
+        msg = f"{n} reference photo(s)" if n > 1 else "reference saved"
+        if engine is None and ds_project.needs_analysis(p):
+            msg += ("; the engine is not running, the faces will be analysed at the "
+                    "start of the run")
         return {"project": p, "warning": warn, "message": msg}
+
+    def op_reference_edit(self, data):
+        """{name, action: remove | main | clear, index}: one photo of the set."""
+        p = self._project(data)
+        if self.runner.state["running"] and self.runner.state["project"] == p["name"]:
+            raise RuntimeError("the reference photos are locked while a run is in progress")
+        p, msg = ds_project.edit_references(p, str(data.get("action") or ""),
+                                            int(data.get("index") or 0))
+        return {"project": p, "message": msg}
 
     def op_run(self, data):
         self._training_guard("rendering")

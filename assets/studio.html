@@ -23,7 +23,18 @@ section.grid{padding:12px}
 .row select,.row input[type=text]{min-width:0;max-width:100%}
 aside{overflow-x:hidden}textarea{max-width:100%}
 textarea{width:100%;min-height:120px;resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:12px}
-#ref{width:100%;aspect-ratio:1;object-fit:contain;background:#000;border-radius:6px;display:block}
+/* reference photos (2026-12-12): one to four thumbnails, the fewer the bigger */
+.refgrid{display:grid;gap:6px;grid-template-columns:repeat(var(--n,1),1fr);margin-bottom:6px}
+.refgrid:empty{display:none}
+.rth{position:relative;aspect-ratio:1;background:#000;border-radius:6px;overflow:hidden;border:2px solid transparent}
+.rth.main{border-color:var(--acc)}.rth.bad{border-color:var(--warn)}
+.rth img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
+.rth .tag{position:absolute;left:4px;bottom:4px;background:#000b;border-radius:8px;padding:1px 6px;font-size:10px;color:var(--fg)}
+.rth .acts{position:absolute;top:3px;right:3px;display:flex;gap:3px;opacity:0;transition:opacity .15s}
+.rth:hover .acts,.rth:focus-within .acts{opacity:1}
+.rth .acts button{padding:1px 6px;font-size:11px;line-height:1.4;background:#000c}
+.refgrid.n1 .rth img{object-fit:contain}
+#refInfo a{color:var(--acc)}
 .drop{border:1px dashed var(--line);border-radius:6px;padding:14px;text-align:center;color:var(--mut);cursor:pointer}
 .drop.over{border-color:var(--acc);color:var(--fg)}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
@@ -88,6 +99,7 @@ body:not(.home) #home{display:none}
 .pt.hid{opacity:.45}
 .pt .th{aspect-ratio:16/10;background:#111827;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:12px}
 .pt .th img{width:100%;height:100%;object-fit:cover;display:block}
+.pt .th{position:relative}.pt .th .rc{position:absolute;right:6px;bottom:6px;background:#000b;border-radius:8px;padding:1px 7px;font-size:11px;color:var(--fg)}
 .pt .bd{padding:8px 10px;display:flex;flex-direction:column;gap:6px}
 .pt .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pt .meta{font-size:11px;color:var(--mut);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -155,10 +167,13 @@ aside .box.closed>.bsum{display:block}
 <main>
 <aside>
   <div class="box"><h2>Reference</h2>
-    <img id="ref" alt="" style="display:none">
-    <div class="drop" id="drop">Drop the identity photo anywhere on this page, paste it (Ctrl+V), or click here to choose a file</div>
-    <input type="file" id="refFile" accept="image/*" style="display:none">
-    <div class="row" style="margin-top:6px"><input type="text" id="refPath" placeholder="or a file path on this PC: D:\photos\me.jpg" style="flex:1"><button id="refPathBtn">Use</button></div>
+    <div class="row"><label>Dataset</label><select id="dsType" style="flex:1" title="What the LoRA learns. Only a character has a face to check: the other types render without the likeness score">
+      <option value="character">Character (face)</option><option value="style">Style</option><option value="object">Object</option><option value="concept">Concept</option></select></div>
+    <div id="refGrid" class="refgrid"></div>
+    <div class="drop" id="drop">Drop 1 to 4 photos anywhere on this page, paste them (Ctrl+V), or click here to choose files</div>
+    <input type="file" id="refFile" accept="image/*" multiple style="display:none">
+    <div class="row" style="margin-top:6px"><input type="text" id="refPath" placeholder="or file paths on this PC, split by ; D:\photos\me.jpg" style="flex:1"><button id="refPathBtn">Add</button></div>
+    <label style="display:block;margin-top:4px" title="The first photo is always the edit input. The others go along as extra references when the engine takes them (its max_refs)"><input type="checkbox" id="refsExtra"> send the other photos to the engine too</label>
     <div id="refInfo"><small></small></div>
   </div>
   <div class="box"><h2>Engine</h2>
@@ -362,7 +377,7 @@ $('modelSel').onchange=()=>{const sel=$('modelSel');if(sel.value==='custom'){$('
 async function loadProjects(sel,open=true){const r=await api('projects');PROJ=r.projects||[];const s=$('projSel');s.innerHTML='';
   PROJ.filter(p=>!p.hidden||p.name===sel).forEach(p=>{const o=document.createElement('option');o.value=p.name;o.textContent=`${p.name} (${p.done}/${p.cards})`;s.appendChild(o);});
   if(sel&&[...s.options].some(o=>o.value===sel))s.value=sel; if(!open)return; if(s.value)await openProject(s.value); else renderEmpty();}
-function renderEmpty(){P=null;renderDoneBar();$('cards').innerHTML='<p style="color:var(--mut)">No project yet: click New project.</p>';$('ref').style.display='none';}
+function renderEmpty(){P=null;renderDoneBar();$('cards').innerHTML='<p style="color:var(--mut)">No project yet: click New project.</p>';$('refGrid').innerHTML='';$('refInfo').firstElementChild.textContent='';}
 async function openProject(name){if(!P||P.name!==name)SIMILAR={};const r=await api('project_get',{name});if(!r.ok)return say(r.error,'err');P=r.project;fill();renderCards();}
 $('newProj').onclick=async()=>{const name=prompt('Project name (letters, digits, - _ .)');if(!name)return;
   const r=await api('project_new',{name,engine:$('engSel').value||undefined});if(!r.ok)return say(r.error,'err');await openFromHome(r.project.name);};
@@ -378,9 +393,31 @@ $('cloneGo').onclick=async()=>{const r=await api('project_clone',{name:P.name,ne
 // never from the poll: filling them every 1.5 s during a run erased what was being typed
 // (Subject reset, a name typed over "same person" put back, 2026-10-30). The reference
 // block alone follows the run (its embedding is computed at run start).
-function fillRef(){$('ref').style.display=P.reference?'block':'none';if(P.reference)$('ref').src=`/file/${P.name}/${P.reference}?t=${Date.now()}`;
-  $('refInfo').firstElementChild.textContent=P.reference?(P.ref_embedding?`face embedding ready (${P.ref_faces} face(s) on the photo)`:'face not analysed yet (engine was off); done at run start'):'';}
-function fill(){const s=P.settings;fillRef();
+function refsOf(p){return p.references&&p.references.length?p.references:(p.reference?[p.reference]:[]);}
+const DS_TYPES={character:'Character',style:'Style',object:'Object',concept:'Concept'};
+// The poll refreshes this block during a run: the thumbnails are rebuilt only when the set
+// or its analysis changed, and their cache key only moves after an upload or an edit.
+let REF_SIG='',REF_T=Date.now();
+function fillRef(){const refs=refsOf(P),an=P.ref_analysis||{},chk=P.ref_check||{},n=refs.length,t=REF_T;
+  const typ=(P.settings||{}).dataset_type||'character',ch=typ==='character';
+  const out=new Set(((chk.outliers)||[]).map(o=>o.photo));
+  const g=$('refGrid');const sig=[P.name,typ,REF_T,refs.join('|'),JSON.stringify(an),JSON.stringify(chk)].join('#');
+  if(sig!==REF_SIG){REF_SIG=sig;g.className='refgrid n'+n;g.style.setProperty('--n',n);
+  g.innerHTML=refs.map((f,i)=>{const a=an[f];const bad=ch&&((a&&!a.embedding)||out.has(i+1));
+    const tag=(i===0?'main':'#'+(i+1))+(ch&&a?(a.embedding?` · ${a.faces} face${a.faces>1?'s':''}`:' · no face'):'')+(ch&&out.has(i+1)?' · not alike':'');
+    return `<div class="rth${i===0?' main':''}${bad?' bad':''}" data-i="${i}"><img alt="" src="/file/${encodeURIComponent(P.name)}/${encodeURIComponent(f)}?t=${t}" title="open full size">`+
+      `<span class="tag">${tag}</span><span class="acts">${i>0?`<button data-a="main" title="make it the main photo (the edit input)">main</button>`:''}<button data-a="remove" title="remove this photo">x</button></span></div>`;}).join('');}
+  $('drop').style.display=n>=4?'none':'';
+  $('drop').textContent=n?`Add photos (${n}/4): drop, paste (Ctrl+V) or click`:'Drop 1 to 4 photos anywhere on this page, paste them (Ctrl+V), or click here to choose files';
+  $('refsExtra').parentElement.style.display=n>1?'block':'none';
+  let info='';
+  if(n&&ch){const k=Object.keys(an).filter(f=>refs.includes(f)).length;
+    info=P.ref_embedding&&k>=n?(n>1?`identity from ${chk.photos||n} photo(s), the faces averaged`+(chk.min!==undefined?` (closest pair agreement ${Math.round(chk.min*100)})`:''):`face embedding ready (${P.ref_faces} face(s) on the photo)`)
+      :(n>1?`${n-k} photo(s) not analysed yet (engine was off): done at run start`:'face not analysed yet (engine was off); done at run start');}
+  else if(n)info=`${DS_TYPES[typ]} dataset: no face check, the photos guide the edits only`;
+  if(n>1)info+=' · clear all';
+  $('refInfo').firstElementChild.innerHTML=esc(info).replace(' · clear all',' · <a href="#" id="refClear">clear all</a>');}
+function fill(){const s=P.settings;$('dsType').value=s.dataset_type||'character';$('refsExtra').checked=s.refs_extra!==false;fillRef();
   $('engSel').value=P.engine||''; $('psSel').value=s.promptset||'';
   $('prompts').value=(s.prompts||[]).join('\n'); showSize(s.width,s.height,s.size_mode);
   showModel(s.model||'');$('subject').value=s.subject||'';$('fast').value=s.fast||'';$('copyChk').checked=s.copy_check!==false;$('copyStop').value=s.copy_stop??3;$('artChk').checked=!!s.artifact_check;$('steps').value=s.steps??'';$('guidance').value=s.guidance??'';$('threshold').value=s.threshold;$('rerolls').value=s.max_rerolls;
@@ -389,7 +426,7 @@ function fill(){const s=P.settings;fillRef();
   $('autoChk').checked=!!s.autopilot;$('sdxlCkpt').value=s.sdxl_checkpoint||'';fillAutoPresets(s.auto_preset);renderTrainList(s);setTimeout(sideSums,0);$('tagPrefix').value=s.tag_prefix||'';$('tagPrefixRow').style.display=s.caption_source==='tags'?'':'none';$('autoSteps').value=s.auto_steps||1500;$('autoBest').checked=s.auto_keep_best!==false;fillAutoEng(s.auto_score===false?'':(s.auto_score_engine??'auto'));runLabel();}
 $('psSel').onchange=async()=>{if(!P)return;const r=await api('project_settings',{name:P.name,settings:{promptset:$('psSel').value}});if(!r.ok)return say(r.error,'err');P=r.project;fill();renderCards();};
 async function saveSettings(){if(!P)return;const d=$('detail').value;
-  const settings={prompts:$('prompts').value,model:$('model').value,subject:$('subject').value,width:+$('w').value,height:+$('h').value,size_mode:$('sizeSel').value==='reference'?'reference':'fixed',fast:$('fast').value,copy_check:$('copyChk').checked,copy_stop:$('copyStop').value===''?3:+$('copyStop').value,artifact_check:$('artChk').checked,steps:$('steps').value||null,guidance:$('guidance').value||null,
+  const settings={dataset_type:$('dsType').value,refs_extra:$('refsExtra').checked,prompts:$('prompts').value,model:$('model').value,subject:$('subject').value,width:+$('w').value,height:+$('h').value,size_mode:$('sizeSel').value==='reference'?'reference':'fixed',fast:$('fast').value,copy_check:$('copyChk').checked,copy_stop:$('copyStop').value===''?3:+$('copyStop').value,artifact_check:$('artChk').checked,steps:$('steps').value||null,guidance:$('guidance').value||null,
     threshold:+$('threshold').value,max_rerolls:+$('rerolls').value,detail_faces:d===''?null:d==='1',caption_source:$('capsrc').value,
     trigger_word:$('trigger').value,tag_prefix:$('tagPrefix').value,export_size:+$('expsize').value,export_format:$('expfmt').value,
     autopilot:$('autoChk').checked,auto_presets:trainSel(),train_checkpoints:trainCk(),auto_steps:+$('autoSteps').value||1500,auto_score:!!$('autoEng').value,auto_score_engine:$('autoEng').value,auto_keep_best:$('autoBest').checked};
@@ -406,21 +443,34 @@ function projectLabel(){if(!P)return;const o=[...$('projSel').options].find(o=>o
 $('engSel').onchange=async()=>{if(P){await api('project_settings',{name:P.name,settings:{},engine:$('engSel').value});P.engine=$('engSel').value;}refreshEngines();};
 
 // ---------- reference ----------
+// One to four photos (2026-12-12): every route ADDS to the set (Clear all starts a new
+// identity), extra files past 4 are left out by the server and said.
 const drop=$('drop');drop.onclick=()=>$('refFile').click();
 ['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over');}));
 ['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('over');}));
-drop.addEventListener('drop',ev=>{const f=ev.dataTransfer.files[0];if(f)sendRef(f);});
-// a file dropped anywhere else must not navigate the page away: it becomes the reference
+const imgFiles=l=>[...(l||[])].filter(f=>f&&f.type&&f.type.startsWith('image/'));
+drop.addEventListener('drop',ev=>{sendRefs([...(ev.dataTransfer.files||[])]);});
+// a file dropped anywhere else must not navigate the page away: it becomes a reference
 document.addEventListener('dragover',ev=>ev.preventDefault());
-document.addEventListener('drop',ev=>{ev.preventDefault();if(ev.target.closest('#drop'))return;const f=ev.dataTransfer.files&&ev.dataTransfer.files[0];if(f&&f.type.startsWith('image/'))sendRef(f);});
-document.addEventListener('paste',ev=>{const it=[...(ev.clipboardData.items||[])].find(i=>i.type.startsWith('image/'));if(it){const f=it.getAsFile();if(f)sendRef(f);}});
-$('ref').onclick=()=>$('refFile').click();
-$('refFile').onchange=()=>{const f=$('refFile').files[0];if(f)sendRef(f);};
+document.addEventListener('drop',ev=>{ev.preventDefault();if(ev.target.closest('#drop'))return;const fs=imgFiles(ev.dataTransfer.files);if(fs.length)sendRefs(fs);});
+document.addEventListener('paste',ev=>{const fs=[...(ev.clipboardData.items||[])].filter(i=>i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);if(fs.length)sendRefs(fs);});
+$('refFile').onchange=()=>{const fs=[...$('refFile').files];$('refFile').value='';if(fs.length)sendRefs(fs);};
+function refDone(r){if(!r.ok)return say(r.error,'err');P=r.project;REF_T=Date.now();fill();renderCards();say(r.warning||r.message||'reference saved',r.warning?'warn':'');}
 $('refPathBtn').onclick=async()=>{if(!P)return say('create a project first','err');const path=$('refPath').value.trim();if(!path)return;
-  say('reading '+path+'...');const r=await api('set_reference',{name:P.name,path});if(!r.ok)return say(r.error,'err');P=r.project;fill();renderCards();say(r.warning||r.message||'reference saved',r.warning?'warn':'');};
-function sendRef(file){if(!P)return say('create a project first','err');if(!file.type.startsWith('image/'))return say(file.name+' is not an image','err');const fr=new FileReader();fr.onload=async()=>{
-  say('uploading reference...');const r=await api('set_reference',{name:P.name,data:fr.result,filename:file.name});
-  if(!r.ok)return say(r.error,'err');P=r.project;fill();renderCards();say(r.warning||r.message||'reference saved',r.warning?'warn':'');};fr.readAsDataURL(file);}
+  say('reading '+path+'...');const r=await api('set_reference',{name:P.name,path,mode:'add'});if(r.ok)$('refPath').value='';refDone(r);};
+const readUrl=f=>new Promise((ok,ko)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result);fr.onerror=()=>ko(fr.error);fr.readAsDataURL(f);});
+async function sendRefs(files){if(!P)return say('create a project first','err');
+  const bad=files.filter(f=>!f.type.startsWith('image/'));if(bad.length)return say(bad.map(f=>f.name).join(', ')+': not an image','err');
+  const room=4-refsOf(P).length;if(room<=0)return say('4 reference photos at most: remove one first','warn');
+  say(`uploading ${files.length} photo(s)...`);let data;try{data=await Promise.all(files.map(readUrl));}catch(e){return say('could not read the file: '+e,'err');}
+  refDone(await api('set_reference',{name:P.name,data,mode:'add'}));}
+$('refGrid').addEventListener('click',async ev=>{const th=ev.target.closest('.rth');if(!th||!P)return;const i=+th.dataset.i;const b=ev.target.closest('button');
+  if(!b){window.open(th.querySelector('img').src,'_blank');return;}
+  refDone(await api('reference_edit',{name:P.name,action:b.dataset.a,index:i}));});
+$('dsType').addEventListener('change',()=>{if(!P)return;P.settings.dataset_type=$('dsType').value;fillRef();sideSums();});
+$('refInfo').addEventListener('click',async ev=>{if(ev.target.id!=='refClear')return;ev.preventDefault();
+  if(!confirm('Remove every reference photo? The cards go back to pending (a new identity).'))return;
+  refDone(await api('reference_edit',{name:P.name,action:'clear'}));});
 
 // ---------- engines ----------
 async function refreshEngines(){const r=await api('engines');ENGINES=r.engines||[];const s=$('engSel');const cur=P?P.engine:s.value;s.innerHTML='';
@@ -477,7 +527,7 @@ document.addEventListener('change',e=>{if(!e.target.classList||!e.target.classLi
 // box keeps a one-line summary; the state stays in the browser.
 function sideSums(){const v=id=>{const e=$(id);return e?e.value:'';};const ck=id=>{const e=$(id);return e&&e.checked;};
   const ch=[...document.querySelectorAll('#trainSel .tr b')].map(x=>x.textContent.trim());
-  const S={Reference:()=>P&&P.reference?'set':'no reference yet',Engine:()=>v('engSel'),
+  const S={Reference:()=>{if(!P)return '';const n=refsOf(P).length;return (DS_TYPES[(P.settings||{}).dataset_type||'character']||'')+' · '+(n?n+' photo'+(n>1?'s':''):'no reference yet');},Engine:()=>v('engSel'),
     Prompts:()=>{const n=v('prompts').split('\n').filter(x=>x.trim()).length;return `${v('psSel')||'custom'}, ${n} line(s)`+(v('subject')?' · '+v('subject'):'');},
     Render:()=>`${v('w')}x${v('h')} · ${v('rerolls')} re-roll(s) · likeness min ${v('threshold')}`,
     Captions:()=>`${v('capsrc')}`+(v('trigger')?' · '+v('trigger'):''),Export:()=>`${v('expsize')} px ${v('expfmt')}`,
@@ -824,7 +874,8 @@ function renderHome(keep){const by=$('hgroup').value,l=hlist(),col=new Set(hpref
   homeMore(n);}
 function tileHtml(x){const pct=x.cards?Math.round(100*x.done/x.cards):0;
   const img=x.reference?`<img loading="lazy" alt="" src="/file/${encodeURIComponent(x.name)}/${encodeURIComponent(x.reference)}">`:'no reference';
-  return `<div class="pt${x.hidden?' hid':''}" data-n="${esc(x.name)}"><div class="th">${img}</div><div class="bd">
+  const tt=(x.references>1?`${x.references} photos`:'')+(x.dataset_type&&x.dataset_type!=='character'?(x.references>1?' · ':'')+x.dataset_type:'');
+  return `<div class="pt${x.hidden?' hid':''}" data-n="${esc(x.name)}"><div class="th">${img}${tt?`<span class="rc">${esc(tt)}</span>`:''}</div><div class="bd">
   <div class="nm" title="${esc(x.name)}">${esc(x.name)}</div><div class="pbar"><i style="width:${pct}%"></i></div>
   <div class="meta"><span>${x.done}/${x.cards} card(s)</span>${x.failed?`<span style="color:var(--bad)">${x.failed} failed</span>`:''}<span style="flex:1"></span><span title="last change">${esc(x.updated||'')}</span></div>
   <div class="meta"><span class="chip st-${x.stage}">${STAGES[x.stage]}</span>${x.busy?`<span class="chip busy">${esc(x.busy)}</span>`:''}${x.engine?`<span class="chip" title="dataset engine">${esc(x.engine)}</span>`:''}${((x.preset_labels&&x.preset_labels.length)?x.preset_labels:[x.preset_label||'']).map(l=>`<span class="chip" title="a model the LoRA trains on">${esc(l)}</span>`).join('')}${x.lora_score!=null?`<span class="chip st-scored" title="likeness with the LoRA / without">LoRA ${x.lora_score}${x.base_score!=null?' / '+x.base_score:''}</span>`:''}${x.group?`<span class="chip" title="your group">${esc(x.group)}</span>`:''}</div>

@@ -248,3 +248,20 @@ def test_train_on_grid_and_collapsible_sections(studio):
     _, _, body = get(studio, "/")
     assert b'id="trainSel"' in body and b"tchip" in body and b"TSHORT" in body
     assert b"aside .box.closed" in body and b"ds.closed" in body and b"function sideSums" in body
+
+
+def test_several_reference_photos_over_http(studio, tmp_path):
+    assert post(studio, "project_new", {"name": "refs"})["ok"]
+    r = post(studio, "set_reference", {"name": "refs", "data": [data_url(), data_url((20, 190, 40))]})
+    assert r["ok"] and r["project"]["references"] == ["reference.png", "reference_2.png"]
+    assert r["message"] == "2 reference photo(s)"
+    f = tmp_path / "third.png"
+    f.write_bytes(base64.b64decode(data_url().split(",", 1)[1]))
+    r = post(studio, "set_reference", {"name": "refs", "path": f"{f};", "mode": "add"})
+    assert r["ok"] and len(r["project"]["references"]) == 3
+    r = post(studio, "reference_edit", {"name": "refs", "action": "main", "index": 2})
+    assert r["ok"] and r["project"]["reference"] == "reference_3.png"
+    r = post(studio, "reference_edit", {"name": "refs", "action": "remove", "index": 7})
+    assert not r["ok"] and "no reference photo #8" in r["error"]
+    r = post(studio, "projects")
+    assert [x for x in r["projects"] if x["name"] == "refs"][0]["references"] == 3

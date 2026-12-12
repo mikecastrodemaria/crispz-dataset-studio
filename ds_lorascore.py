@@ -115,6 +115,9 @@ class Scorer:
             p = ds_project.load(name)
             if not p.get("reference"):
                 raise ValueError("the project has no reference photo to score against")
+            if not ds_project.is_character(p):
+                raise ValueError(f"a {p['settings'].get('dataset_type')} dataset has no face to "
+                                 f"score: the LoRA score is the face likeness of a character")
             s = p.get("settings") or {}
             trig = (s.get("trigger_word") or "").strip()
             lines = [l.strip() for l in (prompts or DEFAULT_PROMPTS) if l and l.strip()]
@@ -204,7 +207,7 @@ class Scorer:
                 raise RuntimeError(why + ("" if can or not switch_model else
                                           " (this engine cannot switch it from here: "
                                           "update it for the protocol's switch_model)"))
-            if not p.get("ref_embedding"):
+            if ds_project.needs_analysis(p):
                 w = ds_project.refresh_reference_embedding(p, engine)
                 ds_project.save(p)
                 if not p.get("ref_embedding"):

@@ -602,3 +602,77 @@ def test_ollama_models_are_unloaded_before_a_run(projects, engines, monkeypatch)
     unloaded.clear()
     assert runner.start("oll", engines, dict(cfg, unload_before_run=False), force=True)["ok"] and runner.wait(60)
     assert unloaded == []
+
+
+# ---------------------------------------------------------------- several reference photos
+def test_several_references_average_the_identity_and_name_an_outlier(projects, engines):
+    p = ds_project.create("multi", engine="fake")
+    fake = engines.get("fake")
+    p, warn = ds_project.set_reference(p, [png_bytes(), png_bytes((190, 70, 60))], engine=fake)
+    assert p["references"] == ["reference.png", "reference_2.png"] and warn is None
+    assert p["reference"] == "reference.png" and len(p["ref_analysis"]) == 2
+    one = ds_likeness._norm(p["ref_analysis"]["reference.png"]["embedding"])
+    assert ds_likeness.cosine(p["ref_embedding"], one) > 0.99
+    # a third photo of someone else: added, named, the cards are kept
+    stale = os.path.join(ds_project.project_dir("multi"), "cards", "001_t1.png")
+    open(stale, "wb").write(png_bytes())
+    p, warn = ds_project.set_reference(p, png_bytes((10, 200, 30)), engine=fake, mode="add")
+    assert len(p["references"]) == 3 and "photo 3 does not look like the others" in warn
+    assert p["ref_check"]["outliers"][0]["photo"] == 3 and os.path.exists(stale)
+    # 4 at most: the fifth is left out and said, a sixth refused
+    p, warn = ds_project.set_reference(p, [png_bytes(), png_bytes()], engine=None, mode="add")
+    assert len(p["references"]) == 4 and "1 photo(s) left out" in warn
+    with pytest.raises(ValueError, match="4 reference photos at most"):
+        ds_project.set_reference(p, png_bytes(), engine=None, mode="add")
+    # remove the outlier: the average follows without the engine
+    p, msg = ds_project.edit_references(p, "remove", 2)
+    assert p["references"] == ["reference.png", "reference_2.png", "reference_4.png"]
+    assert not p["ref_check"]["outliers"]
+    # make the second photo the main one (the edit input)
+    p, msg = ds_project.edit_references(p, "main", 1)
+    assert p["reference"] == "reference_2.png" and "main photo" in msg
+    # clear: no photo, no identity, the cards are pending again
+    p, msg = ds_project.edit_references(p, "clear")
+    assert p["references"] == [] and p["reference"] == "" and p["ref_embedding"] is None
+    assert not os.path.exists(stale)
+
+
+def test_extra_photos_go_to_the_engine_within_its_limit(projects, engines, monkeypatch):
+    monkeypatch.setitem(fake_engine.STATE, "faces", 0)
+    p = ds_project.create("refs", engine="fake")
+    ds_project.update_settings(p, {"prompts": ["same person, close-up"], "max_rerolls": 0,
+                                   "threshold": 0})
+    ds_project.set_reference(ds_project.load("refs"), [png_bytes()] * 4, engine=None)
+    runner = ds_project.RUNNER
+    assert runner.start("refs", engines, {}, force=False)["ok"] and runner.wait(60)
+    d = ds_project.project_dir("refs")
+    spec = json.load(open(os.path.join(d, "cards", "last_spec.json")))
+    assert spec["input"].endswith("reference.png") and len(spec["refs"]) == 4
+    p = ds_project.load("refs")
+    assert len(p["ref_analysis"]) == 4 and p["ref_embedding"]      # analysed at run start
+    # turned off: the main photo alone
+    ds_project.update_settings(p, {"refs_extra": False})
+    assert runner.start("refs", engines, {}, force=True)["ok"] and runner.wait(60)
+    spec = json.load(open(os.path.join(d, "cards", "last_spec.json")))
+    assert len(spec["refs"]) == 1
+    assert any("not sent (turned off" in l for l in runner.status()["log"])
+
+
+def test_a_style_dataset_has_no_face_check(projects, engines):
+    p = ds_project.create("style", engine="fake")
+    ds_project.update_settings(p, {"prompts": ["a lighthouse", "a cat"], "threshold": 90,
+                                   "max_rerolls": 2, "dataset_type": "style"})
+    ds_project.set_reference(ds_project.load("style"), png_bytes(), engine=engines.get("fake"))
+    p = ds_project.load("style")
+    assert p["ref_embedding"] is None and not p.get("ref_analysis")
+    n = fake_engine.STATE["faces"]
+    runner = ds_project.RUNNER
+    assert runner.start("style", engines, {}, force=False)["ok"] and runner.wait(60)
+    p = ds_project.load("style")
+    assert fake_engine.STATE["faces"] == n                 # no face call at all
+    assert all(c["status"] == "done" and len(c["tries"]) == 1 and c["scored"] is False
+               for c in p["cards"])
+    assert any("style dataset: no face to check" in l for l in runner.status()["log"])
+    # an unknown type falls back to character
+    assert ds_project.update_settings(p, {"dataset_type": "pose"})["settings"]["dataset_type"] \
+        == "character"
