@@ -1,0 +1,10 @@
+# Optional: DINOv2-small for the look score of object and concept datasets
+# (ds_look.py). Without it the look score uses colour and texture only, a weak judge
+# of an object (it follows the background). CPU torch on purpose: about 200 MB
+# instead of 2 to 3 GB for CUDA, and the GPU stays with the engine (DINOv2-small
+# scores a card in under a second on CPU). Installed by "install.bat look" (Windows)
+# or "./install.sh look", into Dataset Studio's own .venv.
+--index-url https://download.pytorch.org/whl/cpu
+--extra-index-url https://pypi.org/simple
+torch
+transformers

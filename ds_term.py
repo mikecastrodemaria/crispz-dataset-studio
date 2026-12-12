@@ -136,7 +136,7 @@ def _box(rows, width):
     return out
 
 
-def banner(version, url, engines, aitk, projects, python=None):
+def banner(version, url, engines, aitk, projects, python=None, look=None):
     """engines: [(name, port, running: bool|None)]; aitk: path or None."""
     lines = [""]
     for i, l in enumerate(_LOGO):
@@ -174,6 +174,8 @@ def banner(version, url, engines, aitk, projects, python=None):
     row("projects", bold(str(projects)), str(projects))
     if python:
         row("python", dim(python), python)
+    if look:
+        row("look score", (c(120, look) if look.startswith("DINO") else c(221, look)), look)
     width = max(p for _, p in rows)
     lines += ["  " + l for l in _box(rows, width)]
     lines.append("  " + dim("Ctrl+C to stop (the engines Dataset Studio started are closed)"))

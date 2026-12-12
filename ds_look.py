@@ -32,6 +32,7 @@ The project's look threshold defaults to 0: the score is shown, nothing is re-ro
 until the user picks a floor after a first batch.
 """
 
+import os
 import math
 import threading
 
@@ -83,6 +84,19 @@ def pillow_similarity(fa, fb):
 
 
 # ------------------------------------------------------------------ dino
+def dino_installed():
+    """torch and transformers present, without importing them (the start banner, the
+    page): importing torch takes seconds."""
+    import importlib.util
+    return all(importlib.util.find_spec(m) is not None for m in ("torch", "transformers"))
+
+
+def status_text():
+    return ("DINOv2 + colour and texture" if dino_installed()
+            else "colour and texture only ("
+            + ("install.bat look" if os.name == "nt" else "./install.sh look") + " adds DINOv2)")
+
+
 def dino_available():
     try:
         import torch  # noqa: F401
@@ -130,7 +144,7 @@ class Scorer:
         if self.method == "dino":
             if not dino_available():
                 self.note = ("look score: DINOv2 needs torch and transformers in Dataset "
-                             "Studio's Python (pip install torch transformers): using the "
+                             "Studio's .venv (install.bat look): using the "
                              "colour and texture score instead")
                 self.method = "pillow"
             elif not _dino_load():

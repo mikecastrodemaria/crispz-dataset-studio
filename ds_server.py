@@ -86,6 +86,7 @@ import ds_similar
 import ds_autopilot
 import ds_term
 import ds_captions
+import ds_look
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "assets")
@@ -321,6 +322,11 @@ class Studio:
             p["engine"] = str(data["engine"])
         p = ds_project.update_settings(p, data.get("settings") or {})
         return {"project": p}
+
+    def op_info(self, data):
+        """What this install can do, for the page: the look score's DINOv2."""
+        return {"version": APP_VERSION, "look_dino": ds_look.dino_installed(),
+                "python": sys.executable}
 
     def op_set_reference(self, data):
         """One photo or several (data: a data URL or a list; path: a file, a list, or
@@ -949,6 +955,16 @@ def already_running(port, timeout=1.5):
         return False
 
 
+def _python_label():
+    """The interpreter, and whether it is Dataset Studio's own .venv (2026-12-12: it used
+    to borrow an engine's venv, which decided silently what the look score could do)."""
+    exe = sys.executable
+    own = os.path.normcase(os.path.abspath(os.path.join(HERE, ".venv")))
+    if os.path.normcase(os.path.abspath(exe)).startswith(own + os.sep):
+        return exe
+    return exe + "  (not Dataset Studio's .venv: run install)"
+
+
 def _banner(port):
     """The start banner: URL, each engine and whether it answers, ai-toolkit, projects."""
     engs = []
@@ -971,7 +987,7 @@ def _banner(port):
     except Exception:
         n = 0
     return ds_term.banner(APP_VERSION, f"http://127.0.0.1:{port}", engs, aitk, n,
-                          python=sys.executable)
+                          python=_python_label(), look=ds_look.status_text())
 
 
 def serve(port=DEFAULT_PORT, config=None, open_browser=True):
