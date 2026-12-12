@@ -417,11 +417,26 @@ def _yaml_kv(key, value, indent):
     return [f"{pad}{key}: {_q(value)}"]
 
 
+# What the dataset type changes in the job (2026-12-12). ai-toolkit's
+# train.content_or_style biases the timesteps sampled: "style" towards the low-noise
+# end, where the rendering lives (texture, palette, line), "content" towards the
+# high-noise end, where shapes and layout live. A style also gets a larger rank: a
+# rendering is spread over the whole image, a face or an object is not.
+TYPE_TRAIN = {
+    "character": {"content_or_style": "balanced", "rank": 16},
+    "style": {"content_or_style": "style", "rank": 32},
+    "object": {"content_or_style": "content", "rank": 16},
+    "concept": {"content_or_style": "balanced", "rank": 16},
+}
+
+
 def build_config(job, dataset_path, preset, steps, trigger, sample_prompts, resolutions,
-                 name_or_path=None):
+                 name_or_path=None, dataset_type="character"):
     """name_or_path = the user's checkpoint (None = the preset's model): it goes where
-    the arch reads it (CKPT_MODE), the official repo staying the source of the rest."""
+    the arch reads it (CKPT_MODE), the official repo staying the source of the rest.
+    dataset_type sets content_or_style and the rank (TYPE_TRAIN)."""
     pr = PRESETS[preset]
+    tt = TYPE_TRAIN.get(dataset_type) or TYPE_TRAIN["character"]
     ckpt = name_or_path if name_or_path and name_or_path != pr["name_or_path"] else None
     model_kw = {k: v for k, v in pr.get("model", {}).items()}
     if ckpt and CKPT_MODE.get(preset) == "dit_path":
@@ -432,6 +447,8 @@ def build_config(job, dataset_path, preset, steps, trigger, sample_prompts, reso
         "# Written by crispz-dataset-studio. Run from the ai-toolkit folder:",
         f"#   python run.py config/{job}.yaml",
         f"# Preset: {pr['label']}" + ("" if pr.get("tested") else " (not tested yet on the 5090)"),
+        f"# Dataset type: {dataset_type or 'character'} (content_or_style "
+        f"{tt['content_or_style']}, rank {tt['rank']})",
         "job: extension",
         "config:",
         f"  name: {_q(job)}",
@@ -442,8 +459,8 @@ def build_config(job, dataset_path, preset, steps, trigger, sample_prompts, reso
         f"      trigger_word: {_q(trigger)}",
         "      network:",
         "        type: \"lora\"",
-        "        linear: 16",
-        "        linear_alpha: 16",
+        f"        linear: {int(tt['rank'])}",
+        f"        linear_alpha: {int(tt['rank'])}",
     ]
     for k, v in pr.get("network", {}).items():
         lines += _yaml_kv(k, v, 8)
@@ -470,6 +487,8 @@ def build_config(job, dataset_path, preset, steps, trigger, sample_prompts, reso
     ]
     if tr.get("timestep_type"):
         lines.append(f"        timestep_type: {_q(tr['timestep_type'])}")
+    if tt["content_or_style"] != "balanced" and "content_or_style" not in tr:
+        lines.append(f"        content_or_style: {_q(tt['content_or_style'])}")
     for k, v in tr.items():
         if k not in ("noise_scheduler", "timestep_type"):
             lines += _yaml_kv(k, v, 8)
@@ -604,7 +623,8 @@ def create_job(project, lot_dir, cfg, preset=None, steps=None, base_name=None, c
                         f"and more: set Export long side to {PRESETS[preset]['min_export']} "
                         f"(now {size}), lower resolutions train more artifacts")
     text = build_config(job, dst, preset, steps, trigger, _sample_prompts(captions, trig), res,
-                        name_or_path=model_path)
+                        name_or_path=model_path,
+                        dataset_type=s.get("dataset_type") or "character")
     cfg_path = os.path.join(root, "config", job + ".yaml")
     with open(cfg_path, "w", encoding="utf-8") as fh:
         fh.write(text)

@@ -380,9 +380,9 @@ class Autopilot:
             raise RuntimeError(f"only {len(done)} card(s) kept: at least {MIN_CARDS} are needed "
                                f"to train a LoRA")
         low = [c for c in done if c.get("scored") is not False
-               and (c.get("score") or 0) < int((p.get("settings") or {}).get("threshold") or 0)]
+               and (c.get("score") or 0) < ds_project.score_floor(p.get("settings"))]
         self._done("dataset", f"{len(done)} card(s) kept"
-                   + (f", {len(low)} below the likeness threshold (kept, review them later)"
+                   + (f", {len(low)} below the score threshold (kept, review them later)"
                       if low else ""))
         try:
             w = ds_similar.summary(ds_similar.project_pairs(p, ds_project.project_dir(name)))
@@ -451,15 +451,6 @@ class Autopilot:
                                             else f"no engine for {pr.get('label', 'this model')} in "
                                                  f"Settings: add {pr.get('engine', 'its crispz app')} "
                                                  f"to score the LoRA") + ")")
-            return
-        try:
-            proj = ds_project.load(name)
-        except Exception:
-            proj = None
-        if proj is not None and not ds_project.is_character(proj):
-            self.state["steps"]["score"] = "skipped"
-            self._say(f"score: skipped ({proj['settings'].get('dataset_type')} dataset: the "
-                      f"score is a face likeness, for a character only)")
             return
         job = self.state.get("job")
         t = studio.op("lora_targets", {"name": name, "job": job})
