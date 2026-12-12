@@ -2,12 +2,14 @@
 
 A project is ONE folder under projects/<name>/:
     project.json      everything below (re-read / re-written at every operation)
-    reference.png     the identity photo (only its main face matters)
+    reference.png     the main reference photo (the edit input); reference_2.png up to
+                      reference_4.png: more photos of the same subject (2026-12-12)
     cards/NNN_tK.png  every try K of card NNN (kept: the user can go back)
     export/           the last ZIP and its unpacked pairs
 
 project.json:
-    {"name", "created", "engine", "reference", "ref_embedding", "ref_faces",
+    {"name", "created", "engine", "reference", "references", "ref_analysis",
+     "ref_check", "ref_embedding", "ref_faces",
      "settings": {"promptset", "prompts": [...], "width", "height", "steps",
                   "threshold", "max_rerolls", "caption_source", "trigger_word",
                   "detail_faces", "export_size", "export_format"},
@@ -114,6 +116,10 @@ DEFAULT_SETTINGS = {
     # (similarity 0.93 to 1.00 on six tries in a row); the run would have gone on for
     # 25 cards x 3 tries, about 80 minutes of copies.
     "copy_stop": 3,
+    # What the dataset is about (2026-12-12): "character" checks the face against the
+    # reference photos; "style", "object" and "concept" have no face to score. And
+    # whether the reference photos after the first go to the engine as extra refs.
+    "dataset_type": "character", "refs_extra": True,
     # The engine's checkpoint for this project (spec.model, the protocol's per-call
     # switch: klein calls set_zimage_model). Empty = the engine's own setting. Added
     # on 2026-10-29 so a dataset can run on klein-4B while the user's app stays on 9B.
@@ -308,6 +314,9 @@ def list_projects():
                             "engine": p.get("engine"),
                             "has_reference": bool(p.get("reference")),
                             "reference": p.get("reference") or "",
+                            "references": len(refs_of(p)),
+                            "dataset_type": (p.get("settings") or {}).get("dataset_type")
+                            or "character",
                             "cards": len(cards), "done": done, "failed": failed,
                             "stage": stage, "hidden": bool(p.get("hidden")),
                             "group": p.get("group") or "",
@@ -365,8 +374,9 @@ def clone(src_name, new_name, with_renders=True):
         raise FileExistsError(f"project already exists: {os.path.basename(dd)}")
     os.makedirs(os.path.join(dd, "cards"))
     with _LOCK:
-        if src.get("reference") and os.path.isfile(os.path.join(sd, src["reference"])):
-            shutil.copy2(os.path.join(sd, src["reference"]), os.path.join(dd, src["reference"]))
+        for f in refs_of(src):
+            if os.path.isfile(os.path.join(sd, f)):
+                shutil.copy2(os.path.join(sd, f), os.path.join(dd, f))
         p = json.loads(json.dumps(src))
         if with_renders:
             cdir = os.path.join(sd, "cards")
@@ -449,6 +459,9 @@ def update_settings(p, new):
     if s["fast"] not in ("", "off", "auto", "lightning-4", "lightning-8"):
         s["fast"] = ""
     s["copy_check"] = bool(s.get("copy_check", True))
+    if s.get("dataset_type") not in DATASET_TYPES:
+        s["dataset_type"] = "character"
+    s["refs_extra"] = bool(s.get("refs_extra", True))
     s["artifact_check"] = bool(s.get("artifact_check"))
     try:
         s["copy_stop"] = max(0, min(30, int(s.get("copy_stop") if s.get("copy_stop")
@@ -496,16 +509,42 @@ def update_settings(p, new):
     return p
 
 
-def set_reference(p, data, engine=None):
-    """Stores the reference bytes as reference.png and, when the engine answers,
-    its main face embedding. Every card goes back to pending: a new identity."""
-    from PIL import Image
-    d = project_dir(p["name"])
-    img = Image.open(io.BytesIO(data)).convert("RGB")
-    path = os.path.join(d, "reference.png")
-    img.save(path, "PNG")
-    p["reference"] = "reference.png"
-    p["ref_embedding"], p["ref_faces"] = None, 0
+# Several reference photos (2026-12-12): up to 4 photos of the same subject. The first
+# one is the MAIN photo, the edit input of every card (an edit transforms ONE image);
+# the others go to the engine as extra references when it takes them (refs_extra), and
+# for a character their faces are averaged into the identity the likeness is scored
+# against: one photo with a hard light or a smile pulls the score less. A photo that
+# does not look like the others (pairwise ArcFace cosine below REF_CONSISTENCY) is
+# named in a warning: another person in the set spoils the average.
+MAX_REFS = 4
+REF_CONSISTENCY = 0.4
+# What the dataset is about (2026-12-12). Only a character has a face to check: the
+# other types render without the likeness (one try per card, said once per run).
+DATASET_TYPES = ("character", "style", "object", "concept")
+
+
+def refs_of(p):
+    """The project's reference photos, main first (a project from before 2026-12-12
+    has only 'reference')."""
+    r = [x for x in (p.get("references") or []) if x]
+    if not r and p.get("reference"):
+        r = [p["reference"]]
+    return r
+
+
+def is_character(p):
+    return ((p.get("settings") or {}).get("dataset_type") or "character") == "character"
+
+
+def _ref_name(taken):
+    for i in range(1, MAX_REFS + 1):
+        n = "reference.png" if i == 1 else f"reference_{i}.png"
+        if n not in taken:
+            return n
+    raise ValueError(f"{MAX_REFS} reference photos at most")
+
+
+def _reset_cards(p, d):
     # The renders of the previous identity go: a new reference means a new dataset,
     # and NNN_tK.png names would otherwise mix two people (seen on 2026-10-29).
     cards_dir = os.path.join(d, "cards")
@@ -517,30 +556,179 @@ def set_reference(p, data, engine=None):
     for c in p["cards"]:
         c.update({"status": "pending", "file": "", "seed": None, "score": None,
                   "detail": {}, "tries": [], "caption": "", "error": ""})
-    warn = None
+
+
+def _store_refs(p, refs):
+    p["references"] = list(refs)
+    p["reference"] = refs[0] if refs else ""
+    keep = set(refs)
+    p["ref_analysis"] = {k: v for k, v in (p.get("ref_analysis") or {}).items() if k in keep}
+    _average_refs(p)
+
+
+def set_reference(p, data, engine=None, mode="replace"):
+    """Stores reference photos (bytes, or a list of bytes). mode "replace" (the
+    default, the route of a single photo since 2026-10-29) drops the old photos and
+    sends every card back to pending: a new identity. mode "add" appends to the set
+    (MAX_REFS at most) and keeps the cards. With a running engine, the faces are
+    analysed at once for a character. Returns (project, warning or None)."""
+    from PIL import Image
+    blobs = [b for b in (data if isinstance(data, (list, tuple)) else [data]) if b]
+    if not blobs:
+        raise ValueError("empty image")
+    # every image decoded before anything changes on disk: one bad file refuses the lot
+    imgs = [Image.open(io.BytesIO(b)).convert("RGB") for b in blobs]
+    d = project_dir(p["name"])
+    notes = []
+    if mode == "replace":
+        for f in refs_of(p):
+            try:
+                os.remove(os.path.join(d, f))
+            except OSError:
+                pass
+        cur = []
+        p["ref_analysis"], p["ref_embedding"], p["ref_check"] = {}, None, {}
+        _reset_cards(p, d)
+    else:
+        cur = refs_of(p)
+    room = MAX_REFS - len(cur)
+    if room <= 0:
+        raise ValueError(f"{MAX_REFS} reference photos at most: remove one first")
+    if len(imgs) > room:
+        notes.append(f"{len(imgs) - room} photo(s) left out: {MAX_REFS} at most")
+        imgs = imgs[:room]
+    for img in imgs:
+        n = _ref_name(cur)
+        img.save(os.path.join(d, n), "PNG")
+        (p.setdefault("ref_analysis", {})).pop(n, None)
+        cur.append(n)
+    _store_refs(p, cur)
+    p["ref_faces"] = 0 if mode == "replace" else p.get("ref_faces", 0)
     if engine is not None:
-        warn = refresh_reference_embedding(p, engine)
+        w = refresh_reference_embedding(p, engine)
+        if w:
+            notes.append(w)
     save(p)
-    return p, warn
+    return p, "; ".join(notes) or None
+
+
+def edit_references(p, action, index=0):
+    """remove / main (the photo at index becomes the edit input) / clear (every photo
+    goes and the cards go back to pending, like a new identity). Returns (project,
+    message)."""
+    d = project_dir(p["name"])
+    refs = refs_of(p)
+    if action == "clear":
+        for f in refs:
+            try:
+                os.remove(os.path.join(d, f))
+            except OSError:
+                pass
+        p["ref_analysis"] = {}
+        _store_refs(p, [])
+        p["ref_faces"] = 0
+        _reset_cards(p, d)
+        save(p)
+        return p, "reference photos cleared, every card is pending again"
+    if not 0 <= int(index) < len(refs):
+        raise ValueError(f"no reference photo #{int(index) + 1}")
+    index = int(index)
+    if action == "remove":
+        f = refs.pop(index)
+        try:
+            os.remove(os.path.join(d, f))
+        except OSError:
+            pass
+        _store_refs(p, refs)
+        msg = f"photo {index + 1} removed"
+        if index == 0 and refs:
+            msg += "; the next one is now the main photo (the edit input)"
+    elif action == "main":
+        refs.insert(0, refs.pop(index))
+        _store_refs(p, refs)
+        msg = f"photo {index + 1} is now the main photo (the edit input)"
+    else:
+        raise ValueError(f"unknown action: {action}")
+    if refs:
+        p["ref_faces"] = ((p.get("ref_analysis") or {}).get(refs[0]) or {}).get("faces", 0)
+    if any(c.get("status") == "done" for c in p["cards"]):
+        msg += ": the cards already rendered keep their images and scores (Re-render to follow)"
+    save(p)
+    return p, msg
+
+
+def _average_refs(p):
+    """ref_embedding = the mean of the photos' unit face vectors (main face of each),
+    ref_check = the consistency of the set. Pure Python, 512 floats per photo."""
+    an = p.get("ref_analysis") or {}
+    embs = [(f, ds_likeness._norm(an[f]["embedding"])) for f in refs_of(p)
+            if (an.get(f) or {}).get("embedding")]
+    embs = [(f, e) for f, e in embs if e]
+    if not embs:
+        # a project from before 2026-12-12 keeps the single embedding it has until
+        # its photos are analysed (needs_analysis, at the next run)
+        if an or not refs_of(p):
+            p["ref_embedding"], p["ref_check"] = None, {}
+        return
+    mean = [sum(col) / len(embs) for col in zip(*(e for _, e in embs))]
+    p["ref_embedding"] = ds_likeness._norm(mean)
+    check = {"photos": len(embs), "outliers": []}
+    if len(embs) > 1:
+        refs = refs_of(p)
+        worst = 1.0
+        for f, e in embs:
+            others = [sum(x * y for x, y in zip(e, o)) for g, o in embs if g != f]
+            m = sum(others) / len(others)
+            worst = min(worst, m)
+            if m < REF_CONSISTENCY:
+                check["outliers"].append({"photo": refs.index(f) + 1, "cosine": round(m, 3)})
+        check["min"] = round(worst, 3)
+    p["ref_check"] = check
+
+
+def needs_analysis(p):
+    """A character whose identity misses a photo's faces (or any embedding)."""
+    if not is_character(p) or not refs_of(p):
+        return False
+    an = p.get("ref_analysis") or {}
+    return not p.get("ref_embedding") or any(f not in an for f in refs_of(p))
 
 
 def refresh_reference_embedding(p, engine):
-    """cli_faces on the reference; returns a warning string or None."""
-    path = os.path.join(project_dir(p["name"]), p.get("reference") or "")
-    if not p.get("reference") or not os.path.isfile(path):
+    """cli_faces on every reference photo not analysed yet (character datasets
+    only); returns a warning string or None."""
+    refs = refs_of(p)
+    if not refs or not os.path.isfile(os.path.join(project_dir(p["name"]), refs[0])):
         return "no reference image"
-    r = engine.faces(path)
-    if not r.get("ok"):
-        return f"reference faces: {r.get('error')}"
-    faces = r.get("faces") or []
-    main = ds_likeness.main_face(faces)
-    p["ref_faces"] = len(faces)
-    p["ref_embedding"] = main.get("embedding") if main else None
-    if not main:
-        return "no face found on the reference: likeness will be 0 for every card"
-    if len(faces) > 1:
-        return f"{len(faces)} faces on the reference: the largest one is the identity"
-    return None
+    if not is_character(p):
+        return None
+    an = p.setdefault("ref_analysis", {})
+    warns = []
+    many = len(refs) > 1
+    for i, f in enumerate(refs, start=1):
+        if f in an:
+            continue
+        r = engine.faces(os.path.join(project_dir(p["name"]), f))
+        if not r.get("ok"):
+            warns.append(f"reference faces: {r.get('error')}")
+            continue
+        faces = r.get("faces") or []
+        main = ds_likeness.main_face(faces)
+        an[f] = {"faces": len(faces), "embedding": main.get("embedding") if main else None}
+        who = f"photo {i}" if many else "the reference"
+        if not main:
+            warns.append(f"no face found on {who}" + (": left out of the identity" if many
+                         else ": likeness will be 0 for every card"))
+        elif len(faces) > 1:
+            warns.append(f"{len(faces)} faces on {who}: the largest one is the identity")
+    p["ref_faces"] = (an.get(refs[0]) or {}).get("faces", 0)
+    _average_refs(p)
+    if not any((an.get(f) or {}).get("embedding") for f in refs):
+        p["ref_embedding"] = None
+    for o in (p.get("ref_check") or {}).get("outliers") or []:
+        warns.append(f"photo {o['photo']} does not look like the others (cosine "
+                     f"{o['cosine']}): another person? it pulls the identity away")
+    return "; ".join(warns) or None
 
 
 def cards_to_render(p, force=False, only=None):
@@ -661,10 +849,13 @@ class Runner:
                                    f"to image only and cannot render dataset cards. Render "
                                    f"with an engine that edits (klein, flux3, qwen-edit), or "
                                    f"clone a finished project with 'keep the renders'")
-            if not sup.get("faces", True):
+            if not is_character(p):
+                self._say(f"{p['settings'].get('dataset_type')} dataset: no face to check, "
+                          f"every card is rendered once without a likeness score")
+            elif not sup.get("faces", True):
                 self._say("WARNING: this engine has no face service (insightface "
                           "missing?): likeness scores will all be 0")
-            if not p.get("ref_embedding"):
+            if needs_analysis(p):
                 w = refresh_reference_embedding(p, engine)
                 if w:
                     self._say(f"reference: {w}")
@@ -672,6 +863,23 @@ class Runner:
             d = project_dir(p["name"])
             ref = os.path.join(d, p["reference"])
             s = p["settings"]
+            # the other photos ride along as extra references when the engine takes
+            # them (max_refs, the main photo counts as one), said once
+            self._extra = []
+            extra = [os.path.join(d, f) for f in refs_of(p)[1:]]
+            if extra and s.get("refs_extra", True):
+                room = int(sup.get("max_refs") or 1) - 1 if sup.get("refs", True) else 0
+                self._extra = extra[:max(0, room)]
+                if len(self._extra) < len(extra):
+                    self._say(f"{caps.get('tool') or engine.name} takes {max(0, room) + 1} reference(s): "
+                              f"{len(extra) - len(self._extra)} extra photo(s) not sent"
+                              + (", the faces of all of them still make the identity"
+                                 if is_character(p) else ""))
+                if self._extra:
+                    self._say(f"{len(self._extra)} extra reference photo(s) sent with every edit")
+            elif extra:
+                self._say("extra reference photos not sent (turned off in the project)"
+                          + (": they only refine the identity score" if is_character(p) else ""))
             self._copy_streak = 0
             self._copy_stop = None
             self._fail_streak = []
@@ -799,9 +1007,12 @@ class Runner:
         card.update({"status": "rendering", "error": "", "warnings": []})
         best = None
         text, scored, why = split_line(card["prompt"])
+        character = is_character(p)
+        if not character:
+            scored, why = False, f"{s.get('dataset_type')} dataset"
         card["scored"] = scored
         n_tries = (1 + int(s.get("max_rerolls") or 0)) if scored else 1
-        if not scored:
+        if not scored and character:
             self._say(f"card {idx:03d}: unscored ({why}): one try, kept as is")
         prompt = engine_prompt(card["prompt"], s)
         model = (s.get("model") or "").strip()
@@ -810,7 +1021,8 @@ class Runner:
             if self.cancel_flag and t > 1:
                 break
             seed = (base_seed + t - 1) if base_seed is not None else random.randint(0, 2 ** 31 - 1)
-            spec = {"prompt": prompt, "input": ref, "refs": [ref], "seed": seed,
+            spec = {"prompt": prompt, "input": ref, "refs": [ref] + list(getattr(self, "_extra", [])),
+                    "seed": seed,
                     "out_dir": os.path.join(d, "cards")}
             if s.get("size_mode") != "reference":
                 spec["width"], spec["height"] = int(s["width"]), int(s["height"])
@@ -868,8 +1080,10 @@ class Runner:
                             os.remove(side)
                         except OSError:
                             pass
-            fr = engine.faces(dst)
-            if fr.get("ok"):
+            fr = engine.faces(dst) if character else {"ok": False}
+            if not character:
+                score, detail = 0, {"reason": f"{s.get('dataset_type')} dataset: no face score"}
+            elif fr.get("ok"):
                 score, detail = ds_likeness.score(p.get("ref_embedding"), fr.get("faces"))
             else:
                 score, detail = 0, {"reason": f"faces: {fr.get('error')}"}

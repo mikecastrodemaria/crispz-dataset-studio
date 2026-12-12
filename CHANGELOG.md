@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Up to 4 reference photos per project, shown as thumbnails (the fewer, the bigger).
+  Drop, paste, the file dialog and the path field (paths split by ;) add one or several
+  photos; each thumbnail can become the main photo or be removed, "clear all" starts a
+  new identity. The main photo stays the edit input; the others go to the engine as
+  extra references within its max_refs (a project switch turns that off). For a
+  character, the faces of all the photos are averaged into the identity the likeness
+  is scored against, and a photo that does not look like the others is named.
+- Dataset type before the photos: Character, Style, Object or Concept. Only a character
+  gets the face check; the other types render each card once without a likeness score,
+  and the autopilot skips the LoRA score (a face likeness). Projects from before keep
+  their single photo and are characters.
 - GPU safeguards for runs: the models Ollama keeps in memory are unloaded at the start
   of a run (ollama.unload_before_run, default on); a 'CUDA error' from the engine
   restarts the engine Dataset Studio started and tries the card again once, a second
@@ -19,9 +30,6 @@
   state kept in the browser.
 - Copy LoRA: the button names the app of the job's model (it said crispz-klein for a
   MOSS LoRA).
-
-## Unreleased
-
 - Captions and the artifact check can use an OpenAI-compatible server (Unsloth Studio,
   LM Studio, llama.cpp, vLLM) instead of Ollama: Settings, "Caption model", API
   "OpenAI-compatible", URL and API key.
