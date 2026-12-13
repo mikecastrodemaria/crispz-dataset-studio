@@ -399,6 +399,15 @@ class Studio:
                                        dataset_type=data.get("dataset_type"))
         return {"project": p, "message": msg}
 
+    def op_card_recaption(self, data):
+        """{name, index}: one card's caption from its image (vision model, type rules)."""
+        p = self._project(data)
+        if self.runner.state["running"] and self.runner.state["project"] == p["name"]:
+            raise RuntimeError("the captions are locked while a run is in progress")
+        r = ds_project.recaption_card(p["name"], int(data.get("index") or 0),
+                                      self.config.get("ollama") or {})
+        return dict(r, project=ds_project.load(p["name"]))
+
     def op_caption_strip(self, data):
         """{name, phrases: "a;b" or a list}: the phrases removed from every caption."""
         p = self._project(data)

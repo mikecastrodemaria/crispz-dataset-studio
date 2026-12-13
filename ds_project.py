@@ -126,6 +126,10 @@ DEFAULT_SETTINGS = {
     # an edit of the main photo; "edit" = always an edit. And the look score (ds_look):
     # its method and the floor under which a try is re-rolled (0 = shown only).
     "make_mode": "auto", "look_method": "auto", "look_threshold": 0,
+    # "New in its style" (2026-12-13): how many OTHER images of the set go along as
+    # references with the card's own (0 to 3, within the engine's max_refs): the engine
+    # sees the style the images share instead of one photograph.
+    "style_refs": 2,
     # The engine's checkpoint for this project (spec.model, the protocol's per-call
     # switch: klein calls set_zimage_model). Empty = the engine's own setting. Added
     # on 2026-10-29 so a dataset can run on klein-4B while the user's app stays on 9B.
@@ -502,6 +506,11 @@ def update_settings(p, new):
                 s["promptset"] = TYPE_SETS[s["dataset_type"]]
             except FileNotFoundError:
                 pass
+    try:
+        s["style_refs"] = max(0, min(3, int(s.get("style_refs") if s.get("style_refs")
+                                            not in (None, "") else 2)))
+    except (TypeError, ValueError):
+        s["style_refs"] = 2
     s["artifact_check"] = bool(s.get("artifact_check"))
     try:
         s["copy_stop"] = max(0, min(30, int(s.get("copy_stop") if s.get("copy_stop")
@@ -826,6 +835,24 @@ def _remake_source(p, card):
     else the card's current image."""
     first = (card.get("tries") or [{}])[0].get("file") if card.get("imported") else None
     return os.path.join(project_dir(p["name"]), first or card["file"])
+
+
+def style_refs_for(p, card, n):
+    """Up to n OTHER cards' source images, spread over the set (the card's own neighbours
+    would be the same sitting): the extra references of "New in its style"."""
+    others = [c for c in p["cards"] if c["index"] != card["index"] and c.get("file")
+              and c.get("status") == "done" and os.path.isfile(_remake_source(p, c))]
+    if n <= 0 or not others:
+        return []
+    n = min(n, len(others))
+    pick = [others[round(i * (len(others) - 1) / max(1, n - 1))] for i in range(n)] if n > 1 \
+        else [others[len(others) // 2]]
+    out = []
+    for c in pick:
+        f = _remake_source(p, c)
+        if f not in out:
+            out.append(f)
+    return out
 
 
 def normalize_todo(p, only_small=True):
@@ -1214,8 +1241,20 @@ class Runner:
             prompt = line.rstrip(" .,")
             if TYPE_GUIDE.get(s.get("dataset_type")):
                 prompt = f"{prompt}. {TYPE_GUIDE[s['dataset_type']]}"
+            room = max(0, int(sup.get("max_refs") or 1) - 1) if sup.get("refs") else 0
+            want = int(s.get("style_refs", 2) or 0)
+            extra = style_refs_for(p, card, min(want, room))
+            if want and len(extra) < want:
+                self._say(f"card {idx:03d}: {len(extra)} other image(s) of the set sent with it "
+                          f"({caps.get('tool') or engine.name} takes {room + 1} reference(s))"
+                          if room < want else
+                          f"card {idx:03d}: only {len(extra)} other image(s) in the set to send")
+            elif extra:
+                self._say(f"card {idx:03d}: {len(extra)} other image(s) of the set sent as "
+                          f"style references with it")
             if "gen" in (caps.get("ops") or []) and sup.get("refs"):
-                spec = {"prompt": prompt, "refs": [src], "seed": seed, "width": w, "height": h}
+                spec = {"prompt": prompt, "refs": [src] + extra, "seed": seed,
+                        "width": w, "height": h}
             else:
                 self._say(f"card {idx:03d}: {caps.get('tool') or engine.name} cannot generate "
                           f"from a reference image: the new image is an edit of this one")
@@ -1658,6 +1697,35 @@ def recaption(name, ollama_cfg, progress=None):
          + (f", {fallbacks} fell back to the prompt line ({'; '.join(warnings)})"
             if fallbacks else ""))
     return {"count": len(cards), "fallbacks": fallbacks, "warnings": warnings}
+
+
+def recaption_card(name, index, ollama_cfg):
+    """One card's caption written again from its image: the vision model with the
+    dataset type's rules (a "prompt line" source asks the vision model anyway: that is
+    what the button is for), trigger word in front. The try on show keeps it too.
+    Returns {card, warning?}."""
+    p = load(name)
+    card = next((c for c in p["cards"] if c["index"] == int(index)), None)
+    if card is None or not card.get("file"):
+        raise KeyError(f"no image on card {index}")
+    s = dict(p["settings"])
+    if (s.get("caption_source") or "prompt") == "prompt":
+        s["caption_source"] = "ollama"
+    path = os.path.join(project_dir(name), card["file"])
+    text, _, _ = split_line(card["prompt"])
+    cap = ds_captions.caption_for(path, resolved_text(path, text, s), s, ollama_cfg)
+    if cap.get("warning"):
+        # the vision model did not answer: the card keeps its caption, said
+        _log(f"card {int(index):03d}: re-caption failed, caption kept ({cap['warning']})")
+        return {"card": card, "warning": cap["warning"]}
+    card["caption"] = cap["caption"]
+    card["caption_source_used"] = cap["source_used"]
+    for tr in card.get("tries") or []:
+        if tr.get("file") == card["file"] and "caption" in tr:
+            tr["caption"] = cap["caption"]
+    save(p)
+    _log(f"card {int(index):03d}: re-captioned ({cap['source_used']})")
+    return {"card": card}
 
 
 def update_card(p, index, caption=None, status=None, use_try=None):
