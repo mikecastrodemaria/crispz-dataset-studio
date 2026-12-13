@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Starting the app while an OLDER instance still runs on the port (typically after a
+  `git pull`) no longer opens the browser on the old one in silence: the start says
+  why (other version, or code changed since it started) and asks to close it first;
+  `run.bat` keeps its window open to read it. Same code: it opens it as before.
 - Dataset Studio runs in its own `.venv`, made on the first start by `run.bat` /
   `run.sh` (through `install.bat auto` / `install.sh auto`). It no longer borrows
   crispz-klein's or crispz-flux3's venv, except as a last resort with a WARNING.

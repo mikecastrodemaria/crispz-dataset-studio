@@ -930,7 +930,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(_safe_join(root, urllib.request.unquote(path[len("/out/"):])))
         if path == "/api/ping":
             return self._json({"ok": True, "tool": "crispz-dataset-studio",
-                               "version": APP_VERSION})
+                               "version": APP_VERSION, "code": CODE_STAMP})
         self._send(404, b"not found", "text/plain")
 
     def do_POST(self):
@@ -946,13 +946,57 @@ class Handler(BaseHTTPRequestHandler):
         self._json(STUDIO.op(path[len("/api/"):], data))
 
 
+def _code_stamp():
+    """The newest modification time (whole seconds) of the code this process serves: the
+    app's .py files and the page. A running instance reports the stamp it started with;
+    a newer one on disk means the code changed under it (a git pull)."""
+    newest = 0
+    for folder, ext in ((HERE, ".py"), (os.path.join(HERE, "assets"), ".html")):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for n in names:
+            if n.endswith(ext):
+                try:
+                    newest = max(newest, int(os.path.getmtime(os.path.join(folder, n))))
+                except OSError:
+                    pass
+    return newest
+
+
+CODE_STAMP = _code_stamp()
+
+
 def already_running(port, timeout=1.5):
+    """The /api/ping answer of a Dataset Studio already on that port, or None."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=timeout) as r:
             j = json.loads(r.read().decode("utf-8"))
-        return j.get("tool") == "crispz-dataset-studio"
     except Exception:
-        return False
+        return None
+    return j if j.get("tool") == "crispz-dataset-studio" else None
+
+
+def stale_reason(info, version=None, stamp=None):
+    """Why the instance that answered the ping is not the code on disk, or None.
+
+    2026-12-13: after a git pull, run.bat found the previous instance still on 8780 and
+    only opened the browser on it. Mike saw the old version, thought his config.json was
+    gone (it was not), and the new code never started. The version alone does not catch
+    that (a pull under "Unreleased" keeps it), hence the code stamp. An instance from
+    before this check sends no stamp: it is older by definition."""
+    version = APP_VERSION if version is None else version
+    stamp = _code_stamp() if stamp is None else stamp
+    running = info.get("version") or "?"
+    if running != version:
+        return f"version {running} is running, {version} is on disk"
+    code = info.get("code")
+    if code is None:
+        return "the running instance predates this check, so it is older than the code on disk"
+    if int(code) < stamp:
+        return "the code on disk changed after it started (git pull?)"
+    return None
 
 
 def _python_label():
@@ -1015,7 +1059,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     cfg = load_config()
     port = a.port or int(cfg.get("port") or DEFAULT_PORT)
-    if already_running(port):
+    info = already_running(port)
+    if info:
+        why = stale_reason(info)
+        if why:
+            log(f"an OLDER Dataset Studio is still running at http://127.0.0.1:{port}: {why}")
+            log("close its window (or Ctrl+C in it), then start again; nothing was opened")
+            return 1
         log(f"already running at http://127.0.0.1:{port}, opening it")
         if not a.no_browser:
             webbrowser.open(f"http://127.0.0.1:{port}")
