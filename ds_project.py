@@ -424,6 +424,8 @@ def _rebuild_cards(p):
     """Cards follow the prompt list: an existing card keeps its renders when its
     prompt text is unchanged, a changed line resets the card to pending (the render
     no longer matches its prompt), extra cards are dropped."""
+    if p.get("imported"):
+        return                       # an imported set: its cards are the images
     old = {c["index"]: c for c in p.get("cards") or []}
     cards = []
     for i, prompt in enumerate(p["settings"].get("prompts") or [], start=1):
@@ -445,6 +447,10 @@ def update_settings(p, new):
     lines; editing 'prompts' directly wins over 'promptset'."""
     s = p["settings"]
     old_type = s.get("dataset_type") or "character"
+    if p.get("imported") and ("prompts" in new or "promptset" in new):
+        # the lines of an imported set are its captions as they came: a prompt set
+        # would have nothing to render (every card is an image already)
+        new = {k: v for k, v in new.items() if k not in ("prompts", "promptset")}
     # Picking a prompt set ALWAYS reloads its lines (even under the same name: the
     # lines may have been edited by hand since, which is exactly when the user picks
     # the set again to get them back, 2026-10-29).
@@ -811,6 +817,8 @@ def cards_to_render(p, force=False, only=None):
     for c in p["cards"]:
         if only is not None and c["index"] not in only:
             continue
+        if c.get("imported"):
+            continue                 # an imported image is never rendered again
         if force or c.get("status") in ("pending", "rejected", "failed"):
             out.append(c)
     return out
@@ -1252,6 +1260,131 @@ RUNNER = Runner()
 # ----------------------------------------------------------------------------
 # Card edits and export
 # ----------------------------------------------------------------------------
+# ----------------------------------------------------------------------------
+# Import of an existing set (2026-12-13)
+# ----------------------------------------------------------------------------
+# A set made elsewhere (photos of a style, a dataset from another tool): image files
+# with a caption beside each, the kohya / ai-toolkit pair layout (photo.jpg +
+# photo.txt). Each image becomes a done card, nothing is rendered; the rest of the
+# chain works as on a generated set (captions, re-caption, export, ai-toolkit job,
+# LoRA score). Asked by Mike to train a style from photographs.
+IMPORT_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+CAPTION_EXTS = (".txt", ".caption")
+
+
+def read_set_folder(folder):
+    """[(file name, image bytes, caption or None)] of a folder, by name. A caption is
+    the .txt (or .caption) of the same base name; sub-folders are not read."""
+    folder = str(folder or "").strip().strip('"')
+    if not os.path.isdir(folder):
+        raise FileNotFoundError(f"no such folder: {folder}")
+    names = sorted(os.listdir(folder), key=str.lower)
+    caps = {}
+    for n in names:
+        stem, ext = os.path.splitext(n)
+        if ext.lower() in CAPTION_EXTS and (stem.lower() not in caps or ext.lower() == ".txt"):
+            caps[stem.lower()] = os.path.join(folder, n)
+    out = []
+    for n in names:
+        stem, ext = os.path.splitext(n)
+        if ext.lower() not in IMPORT_EXTS or not os.path.isfile(os.path.join(folder, n)):
+            continue
+        with open(os.path.join(folder, n), "rb") as fh:
+            data = fh.read()
+        cap = None
+        if stem.lower() in caps:
+            with open(caps[stem.lower()], encoding="utf-8-sig", errors="replace") as fh:
+                cap = fh.read()
+        out.append((n, data, cap))
+    if not out:
+        raise ValueError(f"no image in {folder} ({', '.join(IMPORT_EXTS)})")
+    return out
+
+
+def _with_trigger(caption, trigger):
+    t = (trigger or "").strip()
+    if not t or caption.lower().startswith(t.lower()):
+        return caption
+    return f"{t}, {caption}" if caption else t
+
+
+def import_set(p, items, mode="replace", dataset_type=None):
+    """Imports [(name, bytes, caption or None)] as done cards. mode "replace" drops
+    the project's cards (and their files), "add" appends after them. The caption is
+    kept as written, one line, with the project's trigger word in front when it is
+    set and missing. Without reference photos, up to MAX_REFS imported images spread
+    over the set become them: the look score of the LoRA compares against those.
+    Returns (project, message)."""
+    from PIL import Image
+    if p.get("cards") and not p.get("imported") and any(
+            c.get("file") for c in p["cards"]) and mode == "add":
+        raise ValueError("this project has generated cards: import into a new project")
+    imgs = []
+    for name, data, cap in items:
+        try:
+            img = Image.open(io.BytesIO(data))
+            img.load()
+        except Exception as e:
+            raise ValueError(f"{name}: not a readable image ({e})")
+        imgs.append((name, img.convert("RGB"), cap))
+    if not imgs:
+        raise ValueError("no image to import")
+    d = project_dir(p["name"])
+    cdir = os.path.join(d, "cards")
+    os.makedirs(cdir, exist_ok=True)
+    s = p["settings"]
+    if dataset_type in DATASET_TYPES:
+        s["dataset_type"] = dataset_type
+    if mode != "add" or not p.get("imported"):
+        for f in os.listdir(cdir):
+            try:
+                os.remove(os.path.join(cdir, f))
+            except OSError:
+                pass
+        cards = []
+    else:
+        cards = list(p["cards"])
+    start = max([c["index"] for c in cards] or [0]) + 1
+    missing = 0
+    for k, (name, img, cap) in enumerate(imgs):
+        idx = start + k
+        fname = f"cards/{idx:03d}_t1.png"
+        img.save(os.path.join(d, fname), "PNG")
+        text = " ".join((cap or "").split())
+        if not text:
+            missing += 1
+        line = text or os.path.splitext(name)[0]
+        cards.append({"index": idx, "prompt": line, "status": "done", "file": fname,
+                      "seed": None, "score": None, "detail": {"imported_from": name},
+                      "tries": [{"file": fname, "seed": None, "score": None,
+                                 "detail": {"imported_from": name}}],
+                      "caption": _with_trigger(text, s.get("trigger_word")) if text else "",
+                      "caption_source_used": "imported" if text else "",
+                      "warnings": [], "error": "", "scored": False, "imported": True})
+    p["cards"] = cards
+    s["prompts"] = [c["prompt"] for c in cards]
+    s["promptset"] = ""
+    p["imported"] = {"count": len(cards), "when": time.strftime("%Y-%m-%d %H:%M:%S")}
+    notes = [f"{len(imgs)} image(s) imported" + (f", {len(cards)} in the set" if len(cards) != len(imgs) else "")]
+    if missing:
+        notes.append(f"{missing} without a caption file: use Re-caption (Ollama vision) "
+                     f"before the export")
+    if not refs_of(p):
+        n = min(MAX_REFS, len(cards))
+        pick = [cards[round(i * (len(cards) - 1) / max(1, n - 1))] for i in range(n)] if n > 1 else cards[:1]
+        refs = []
+        for c in pick:
+            r = _ref_name(refs)
+            shutil.copy2(os.path.join(d, c["file"]), os.path.join(d, r))
+            refs.append(r)
+        _store_refs(p, refs)
+        notes.append(f"{len(refs)} of them set as reference photos (the look score of the "
+                     f"LoRA compares against them)")
+    save(p)
+    _log(f"import '{p['name']}': " + "; ".join(notes))
+    return p, "; ".join(notes)
+
+
 def recaption(name, ollama_cfg, progress=None):
     """Writes every kept card's caption again with the project's current caption
     settings (source, trigger word, tag prefix): a dataset rendered with prompt

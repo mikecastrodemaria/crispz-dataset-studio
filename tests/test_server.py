@@ -299,3 +299,28 @@ def test_main_refuses_to_reuse_an_older_instance(monkeypatch):
                                       "version": ds_server.APP_VERSION,
                                       "code": ds_server._code_stamp()})
     assert ds_server.main([]) == 0 and opened == ["http://127.0.0.1:8780"]
+
+
+def test_import_set_from_the_page_and_from_a_folder(studio, tmp_path):
+    post(studio, "project_new", {"name": "imp"})
+    r = post(studio, "import_set", {"name": "imp", "dataset_type": "style", "files": [
+        {"name": "b.png", "data": data_url((10, 10, 10))},
+        {"name": "a.png", "data": data_url((200, 200, 200))},
+        {"name": "a.txt", "data": "a woman with a hat"},
+        {"name": "readme.md", "data": "skipped"}]})
+    assert r["ok"] and "2 image(s) imported" in r["message"]
+    c = r["project"]["cards"]
+    assert [x["caption"] for x in c] == ["a woman with a hat", ""]
+    assert r["project"]["settings"]["dataset_type"] == "style"
+    d = tmp_path / "set"
+    d.mkdir()
+    import io as _io
+    from PIL import Image as _Image
+    b = _io.BytesIO()
+    _Image.new("RGB", (32, 32), (5, 90, 5)).save(b, "PNG")
+    (d / "x.png").write_bytes(b.getvalue())
+    (d / "x.txt").write_text("twins side by side", encoding="utf-8")
+    r = post(studio, "import_set", {"name": "imp", "path": str(d), "mode": "add"})
+    assert r["ok"] and [x["index"] for x in r["project"]["cards"]] == [1, 2, 3]
+    r = post(studio, "import_set", {"name": "imp", "files": [{"name": "n.txt", "data": "x"}]})
+    assert not r["ok"] and "no image" in r["error"]

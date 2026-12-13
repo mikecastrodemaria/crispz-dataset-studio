@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Import a set: a folder of images with their .txt captions (or a folder chosen in
+  the browser) becomes done cards, nothing rendered; trigger word added in front, up
+  to 4 images taken as reference photos when there are none, Re-caption fills the
+  missing captions. Then export, ai-toolkit job and LoRA score as usual.
 - Starting the app while an OLDER instance still runs on the port (typically after a
   `git pull`) no longer opens the browser on the old one in silence: the start says
   why (other version, or code changed since it started) and asks to close it first;

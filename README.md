@@ -241,6 +241,27 @@ Studio's `.venv`, see Install and run); without them the colour score is used an
 weak judge of an object (it follows the background). Look min defaults to 0: the
 score is shown, nothing is re-rolled until you pick a floor after a first batch.
 
+## Import a set
+
+A set made elsewhere can be imported in place of generated cards: a folder of images,
+each with a caption file of the same name (`photo.jpg` + `photo.txt`, the kohya /
+ai-toolkit layout). Box "Import a set" in a project: type the folder (read by the
+server) or choose it in the browser, then Import.
+
+- every image becomes a done card, nothing is rendered (no Re-roll on them); the prompt
+  lines are the captions as they came and are read only;
+- the project's trigger word goes in front of each caption when it is set and missing;
+  an image without a caption file gets an empty caption: Re-caption (Ollama vision)
+  fills it, with the rules of the dataset type;
+- without reference photos, up to 4 imported images spread over the set become them,
+  so the LoRA score has something to compare against;
+- "add to the imported set" appends, otherwise an import starts the set over;
+- the rest of the chain works as usual: export, ai-toolkit job, LoRA score.
+
+For a style, pick the type "Style" before importing (content_or_style style, rank 32),
+use a neutral trigger word, and prefer captions that describe the scene rather than
+the style itself.
+
 ## Likeness scale
 
 score = ArcFace cosine x 100, clamped. Same person photos usually sit above 50,

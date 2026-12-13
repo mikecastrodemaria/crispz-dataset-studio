@@ -176,6 +176,13 @@ aside .box.closed>.bsum{display:block}
     <label style="display:block;margin-top:4px" title="The first photo is always the edit input. The others go along as extra references when the engine takes them (its max_refs)"><input type="checkbox" id="refsExtra"> send the other photos to the engine too</label>
     <div id="refInfo"><small></small></div>
   </div>
+  <div class="box"><h2>Import a set</h2>
+    <small>Photos made elsewhere, each with a .txt caption of the same name (photo.jpg + photo.txt): every image becomes a done card, nothing is rendered. The project's trigger word goes in front of each caption. Without reference photos, a few imported images become them.</small>
+    <div class="row" style="margin-top:6px"><input type="text" id="impPath" placeholder="folder on this PC: D:\datasets\my-style" style="flex:1"><button id="impBtn">Import</button></div>
+    <div class="row"><button id="impPick" title="Choose a folder: its images and .txt files are sent to the studio">Choose a folder...</button><label style="min-width:0"><input type="checkbox" id="impAdd"> add to the imported set</label></div>
+    <input type="file" id="impFile" webkitdirectory multiple style="display:none">
+    <small id="impMsg"></small>
+  </div>
   <div class="box"><h2>Engine</h2>
     <div class="row"><label>Engine</label><select id="engSel"></select></div>
     <small id="engCaps"></small>
@@ -427,7 +434,8 @@ function typeRows(){const c=isChar(),s=P?P.settings:{};document.querySelectorAll
   $('threshold').value=c?(s.threshold??35):(s.look_threshold??0);}
 function fill(){const s=P.settings;$('dsType').value=s.dataset_type||'character';$('refsExtra').checked=s.refs_extra!==false;fillRef();
   $('engSel').value=P.engine||''; $('psSel').value=s.promptset||'';
-  $('prompts').value=(s.prompts||[]).join('\n'); showSize(s.width,s.height,s.size_mode);
+  $('prompts').value=(s.prompts||[]).join('\n');$('prompts').readOnly=!!P.imported;$('psSel').disabled=!!P.imported;$('prompts').title=P.imported?'An imported set: the lines are its captions as they came, nothing is rendered':'';
+  $('impMsg').textContent=P.imported?`imported set: ${P.cards.length} image(s), last import ${P.imported.when}`:''; showSize(s.width,s.height,s.size_mode);
   showModel(s.model||'');$('subject').value=s.subject||'';$('fast').value=s.fast||'';$('copyChk').checked=s.copy_check!==false;$('copyStop').value=s.copy_stop??3;$('artChk').checked=!!s.artifact_check;$('steps').value=s.steps??'';$('guidance').value=s.guidance??'';$('makeMode').value=s.make_mode||'auto';$('lookMethod').value=s.look_method||'auto';typeRows();$('rerolls').value=s.max_rerolls;
   $('detail').value=s.detail_faces===null||s.detail_faces===undefined?'':(s.detail_faces?'1':'0');
   $('capsrc').value=s.caption_source;$('trigger').value=s.trigger_word||'';$('expsize').value=String(s.export_size);$('expfmt').value=s.export_format;
@@ -445,7 +453,7 @@ $('saveBtn').onclick=saveSettings;
 // field). The prompt set select has its own handler (it reloads the lines), the file path
 // field is not a setting. During a run the server refuses and says so, nothing is lost.
 document.querySelector('aside').addEventListener('change',ev=>{const t=ev.target;const tl=t&&t.classList&&(t.classList.contains('tsel')||t.classList.contains('tckp'));
-  if(!t||(!t.id&&!tl)||['psSel','refPath','refFile','dsType'].includes(t.id))return;
+  if(!t||(!t.id&&!tl)||['psSel','refPath','refFile','dsType','impPath','impAdd','impFile'].includes(t.id))return;
   if(t.closest('.box')&&['INPUT','SELECT','TEXTAREA'].includes(t.tagName))saveSettings();});
 function projectLabel(){if(!P)return;const o=[...$('projSel').options].find(o=>o.value===P.name);if(o)o.textContent=`${P.name} (${P.cards.filter(c=>c.status==='done').length}/${P.cards.length})`;}
 $('engSel').onchange=async()=>{if(P){await api('project_settings',{name:P.name,settings:{},engine:$('engSel').value});P.engine=$('engSel').value;}refreshEngines();};
@@ -466,6 +474,16 @@ $('refFile').onchange=()=>{const fs=[...$('refFile').files];$('refFile').value='
 function refDone(r){if(!r.ok)return say(r.error,'err');P=r.project;REF_T=Date.now();fill();renderCards();say(r.warning||r.message||'reference saved',r.warning?'warn':'');}
 $('refPathBtn').onclick=async()=>{if(!P)return say('create a project first','err');const path=$('refPath').value.trim();if(!path)return;
   say('reading '+path+'...');const r=await api('set_reference',{name:P.name,path,mode:'add'});if(r.ok)$('refPath').value='';refDone(r);};
+// Import of an existing set (2026-12-13): a folder path read by the server, or a
+// folder chosen in the browser (images as data URLs, .txt as text)
+function impDone(r){if(!r.ok)return say(r.error,'err');P=r.project;REF_T=Date.now();fill();renderCards();projectLabel();say(r.message);$('impMsg').textContent=r.message;}
+$('impBtn').onclick=async()=>{if(!P)return say('create a project first','err');const path=$('impPath').value.trim();if(!path)return say('type a folder, or use Choose a folder','warn');
+  say('importing '+path+'...');impDone(await api('import_set',{name:P.name,path,mode:$('impAdd').checked?'add':'replace',dataset_type:$('dsType').value}));};
+$('impPick').onclick=()=>{if(!P)return say('create a project first','err');$('impFile').click();};
+$('impFile').onchange=async()=>{const fs=[...$('impFile').files].filter(f=>!f.webkitRelativePath||f.webkitRelativePath.split('/').length<=2);$('impFile').value='';
+  const keep=fs.filter(f=>/\.(png|jpe?g|webp|bmp|txt|caption)$/i.test(f.name));if(!keep.length)return say('no image in that folder','err');
+  say(`reading ${keep.length} file(s)...`);let files;try{files=await Promise.all(keep.map(async f=>({name:f.name,data:/\.(txt|caption)$/i.test(f.name)?await f.text():await readUrl(f)})));}catch(e){return say('could not read the folder: '+e,'err');}
+  say(`importing ${files.length} file(s)...`);impDone(await api('import_set',{name:P.name,files,mode:$('impAdd').checked?'add':'replace',dataset_type:$('dsType').value}));};
 const readUrl=f=>new Promise((ok,ko)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result);fr.onerror=()=>ko(fr.error);fr.readAsDataURL(f);});
 async function sendRefs(files){if(!P)return say('create a project first','err');
   const bad=files.filter(f=>!f.type.startsWith('image/'));if(bad.length)return say(bad.map(f=>f.name).join(', ')+': not an image','err');
@@ -737,7 +755,7 @@ function renderCards(current){if(!P)return;renderDoneBar();const el=$('cards');e
       <textarea data-cap="${c.index}" placeholder="caption">${esc(c.caption||'')}</textarea>
       ${(c.warnings||[]).map(w=>`<div class="warn">${esc(w)}</div>`).join('')}${(SIMILAR[c.index]||[]).map(x=>`<div class="simw">${x.identical?'same image as':'too close to'} <a data-cmp="${c.index}:${x.other}">${String(x.other).padStart(3,'0')}</a>${x.identical?'':' ('+x.distance+')'}</div>`).join('')}${c.error?`<div class="err">${esc(c.error)}</div>`:''}
       <div class="btns">${c.status==='rejected'?`<button data-act="restore" data-i="${c.index}">Restore</button>`:`<button data-act="reject" data-i="${c.index}" ${c.file?'':'disabled'}>Reject</button>`}
-      <button data-act="reroll" data-i="${c.index}">Re-roll</button>${c.tries.length>1?`<select data-try="${c.index}">${c.tries.map((t,i)=>`<option value="${i}" ${t.file===c.file?'selected':''}>try ${i+1}: ${t.score}</option>`).join('')}</select>`:''}</div></div>`;
+      ${c.imported?'':`<button data-act="reroll" data-i="${c.index}">Re-roll</button>`}${c.tries.length>1?`<select data-try="${c.index}">${c.tries.map((t,i)=>`<option value="${i}" ${t.file===c.file?'selected':''}>try ${i+1}: ${t.score}</option>`).join('')}</select>`:''}</div></div>`;
     el.appendChild(d);});}
 // ---------- zoom viewer ----------
 // Prev / Next walk the rendered cards only (a pending card has no image); the arrow
