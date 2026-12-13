@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Normalize set: Bigger on every card (the small ones by default), from each imported
+  original. On an imported set the trigger word follows its setting in the captions.
+  Remove from captions: phrases split by ; removed from every caption, trigger kept.
 - Import a set: a folder of images with their .txt captions (or a folder chosen in
   the browser) becomes done cards, nothing rendered; trigger word added in front, up
   to 4 images taken as reference photos when there are none, Re-caption fills the

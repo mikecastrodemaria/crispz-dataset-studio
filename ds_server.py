@@ -399,6 +399,15 @@ class Studio:
                                        dataset_type=data.get("dataset_type"))
         return {"project": p, "message": msg}
 
+    def op_caption_strip(self, data):
+        """{name, phrases: "a;b" or a list}: the phrases removed from every caption."""
+        p = self._project(data)
+        if self.runner.state["running"] and self.runner.state["project"] == p["name"]:
+            raise RuntimeError("the captions are locked while a run is in progress")
+        n = ds_project.strip_captions(p, data.get("phrases") or "")
+        return {"project": ds_project.load(p["name"]), "changed": n,
+                "message": f"{n} caption(s) changed"}
+
     def op_reference_edit(self, data):
         """{name, action: remove | main | clear, index}: one photo of the set."""
         p = self._project(data)

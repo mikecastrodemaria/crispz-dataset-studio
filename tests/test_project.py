@@ -766,8 +766,9 @@ def test_an_imported_set_survives_prompt_changes_and_exports(projects, tmp_path)
     assert p["settings"]["prompts"][0].startswith("a man on a street corner")
     r = ds_project.export(p, output_dir=str(tmp_path / "out"))
     assert r["count"] == 3
+    # the trigger word set after the import reaches the imported captions
     assert open(os.path.join(r["dir"], "001.txt"), encoding="utf-8").read().startswith(
-        "a man on a street corner number 0")
+        "t, a man on a street corner number 0")
 
 
 def test_import_add_and_replace(projects, tmp_path):
@@ -856,3 +857,58 @@ def test_remake_refusals(projects, tmp_path, engines):
     assert "needs a line" in R.start("rmk3", engines, {}, only={1}, remake={"mode": "style"})["error"]
     assert "one card" in R.start("rmk3", engines, {}, only={1, 2}, remake={"mode": "bigger"})["error"]
     assert "remake mode" in R.start("rmk3", engines, {}, only={1}, remake={"mode": "x"})["error"]
+
+
+# ---------------------------------------------------------------- normalize, trigger, phrase removal
+def _mixed_set(tmp_path, name):
+    d = tmp_path / "mixed"
+    d.mkdir()
+    for i, size in enumerate([(200, 300), (1200, 800), (300, 300)]):
+        Image.new("RGB", size, (30 * i, 60, 90)).save(d / f"m{i}.png")
+        (d / f"m{i}.txt").write_text(f"A black and white photograph of a man, grainy, scene {i}",
+                                     encoding="utf-8")
+    p = ds_project.create(name)
+    p["settings"].update({"dataset_type": "style", "width": 1024, "height": 1024})
+    ds_project.save(p)
+    p, _ = ds_project.import_set(p, ds_project.read_set_folder(str(d)))
+    return p
+
+
+def test_normalize_redoes_the_small_images_only(projects, tmp_path, engines):
+    p = _mixed_set(tmp_path, "norm")
+    assert [c["index"] for c in ds_project.normalize_todo(p)] == [1, 3]
+    assert len(ds_project.normalize_todo(p, only_small=False)) == 3
+    r = ds_project.RUNNER.start("norm", engines, {}, only=set(),
+                                remake={"mode": "bigger", "batch": True, "only_small": True})
+    assert r["ok"] and r["total"] == 2
+    ds_project.RUNNER.wait(30)
+    st = ds_project.RUNNER.status()
+    assert st["ok"], st
+    assert any("normalize: 2 image(s)" in l for l in st["log"])
+    cards = ds_project.load("norm")["cards"]
+    assert [len(c["tries"]) for c in cards] == [2, 1, 2]
+    # the original stays the source: a second normalize still finds the same small ones
+    assert [c["index"] for c in ds_project.normalize_todo(ds_project.load("norm"))] == [1, 3]
+
+
+def test_trigger_word_follows_on_an_imported_set(projects, tmp_path):
+    p = _mixed_set(tmp_path, "trig")
+    p = ds_project.update_settings(p, {"trigger_word": "flshprt"})
+    assert all(c["caption"].startswith("flshprt, A black and white") for c in p["cards"])
+    p = ds_project.update_settings(p, {"trigger_word": "zxq"})
+    assert p["cards"][0]["caption"].startswith("zxq, A black and white")
+    assert p["cards"][0]["tries"][0]["caption"].startswith("zxq, ")
+    p = ds_project.update_settings(p, {"trigger_word": ""})
+    assert p["cards"][0]["caption"].startswith("A black and white")
+
+
+def test_strip_captions_keeps_the_trigger_and_tidies(projects, tmp_path):
+    p = _mixed_set(tmp_path, "strip")
+    p = ds_project.update_settings(p, {"trigger_word": "flshprt"})
+    n = ds_project.strip_captions(p, "a black and white photograph of; GRAINY")
+    assert n == 3
+    c = ds_project.load("strip")["cards"][0]
+    assert c["caption"] == "flshprt, A man, scene 0"
+    assert c["tries"][0]["caption"] == "flshprt, A man, scene 0"
+    with pytest.raises(ValueError):
+        ds_project.strip_captions(p, " ; ")
