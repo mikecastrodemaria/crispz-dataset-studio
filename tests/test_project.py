@@ -839,7 +839,7 @@ def test_remake_in_its_style_takes_a_new_line_and_the_try_menu_goes_back(project
     assert ds_project.RUNNER.status()["ok"]
     spec = fake_engine.STATE["gens"][n0]
     d = ds_project.project_dir("rmk2")
-    assert spec["refs"] == [os.path.join(d, "cards", "001_t1.png")]   # its own image only
+    assert spec["refs"][0] == os.path.join(d, "cards", "001_t1.png")  # its own image first
     p = ds_project.load("rmk2")
     c = p["cards"][0]
     assert c["prompt"] == "two children on a lawn"
@@ -912,3 +912,46 @@ def test_strip_captions_keeps_the_trigger_and_tidies(projects, tmp_path):
     assert c["tries"][0]["caption"] == "flshprt, A man, scene 0"
     with pytest.raises(ValueError):
         ds_project.strip_captions(p, " ; ")
+
+
+# ---------------------------------------------------------------- per-card re-caption, style refs
+def test_recaption_one_card_with_the_vision_model(projects, tmp_path, monkeypatch):
+    p = _mixed_set(tmp_path, "rc")
+    p = ds_project.update_settings(p, {"trigger_word": "flshprt"})
+    asked = []
+
+    def fake_describe(path, cfg, prompt=None):
+        asked.append(prompt or "")
+        return {"ok": True, "caption": "a man in a hat on a stoop"}
+    monkeypatch.setattr(ds_captions, "describe", fake_describe)
+    r = ds_project.recaption_card("rc", 2, {"url": "http://x", "model": "m"})
+    assert r["card"]["caption"] == "flshprt, a man in a hat on a stoop"
+    assert "style" in asked[0].lower()                       # the style type's rule went along
+    p = ds_project.load("rc")
+    assert p["cards"][1]["tries"][0]["caption"] == "flshprt, a man in a hat on a stoop"
+    assert p["cards"][0]["caption"].startswith("flshprt, A black and white")   # others untouched
+    # the vision model fails: the caption is kept, said
+    monkeypatch.setattr(ds_captions, "describe", lambda *a, **k: {"ok": False, "error": "down"})
+    r = ds_project.recaption_card("rc", 2, {"url": "http://x", "model": "m"})
+    assert r["warning"] and r["card"]["caption"] == "flshprt, a man in a hat on a stoop"
+
+
+def test_new_in_its_style_sends_other_images_of_the_set(projects, tmp_path, engines):
+    p = _imported(tmp_path, "sr")
+    p = ds_project.update_settings(p, {"style_refs": 2})
+    n0 = len(fake_engine.STATE.get("gens") or [])
+    ds_project.RUNNER.start("sr", engines, {}, only={2},
+                            remake={"mode": "style", "prompt": "a dog on a porch"})
+    ds_project.RUNNER.wait(30)
+    assert ds_project.RUNNER.status()["ok"]
+    refs = fake_engine.STATE["gens"][n0]["refs"]
+    d = ds_project.project_dir("sr")
+    assert refs[0] == os.path.join(d, "cards", "002_t1.png")       # the card's own first
+    assert sorted(refs[1:]) == [os.path.join(d, "cards", "001_t1.png"),
+                                os.path.join(d, "cards", "003_t1.png")]
+    p = ds_project.update_settings(ds_project.load("sr"), {"style_refs": 0})
+    n0 = len(fake_engine.STATE["gens"])
+    ds_project.RUNNER.start("sr", engines, {}, only={3},
+                            remake={"mode": "style", "prompt": "a car at night"})
+    ds_project.RUNNER.wait(30)
+    assert fake_engine.STATE["gens"][n0]["refs"] == [os.path.join(d, "cards", "003_t1.png")]

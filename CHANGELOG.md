@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New in its style sends up to 3 other images of the set as references with the card's
+  own ("Style refs", default 2, within the engine's max_refs). Re-caption on each
+  card: its caption from its image by the vision model, type rules, trigger in front.
 - Normalize set: Bigger on every card (the small ones by default), from each imported
   original. On an imported set the trigger word follows its setting in the captions.
   Remove from captions: phrases split by ; removed from every caption, trigger kept.

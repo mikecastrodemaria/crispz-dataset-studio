@@ -265,7 +265,14 @@ which is then the only reference (not the project's photos):
   of width and height), for an image too small to train on; the caption stays;
 - **New in its style**: you type what the new image shows, the engine makes it in the
   style of that card's image (gen with refs when the engine can, else an edit); the
-  caption is written for the new image.
+  caption is written for the new image. "Style refs" (Render box, default 2) sends up
+  to 3 OTHER images of the set along, spread over it, within the engine's max_refs:
+  the engine sees the style they share rather than one photograph. Write the traits
+  of the style in the line you type (format, light, framing, film): that is where
+  they belong, not in the captions;
+- **Re-caption**: this card's caption written again from its image by the vision model
+  (Settings), with the dataset type's rules and the trigger word in front; if the
+  model does not answer, the caption is kept and that is said.
 
 The new render becomes a try and the card's image; the earlier one stays in the try
 menu, and picking it back restores its caption.
