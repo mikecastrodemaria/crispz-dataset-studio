@@ -366,6 +366,39 @@ class Studio:
                     "start of the run")
         return {"project": p, "warning": warn, "message": msg}
 
+    def op_import_set(self, data):
+        """An existing set as done cards (2026-12-13): path = a folder on this PC (its
+        images and the .txt of the same name), or files = [{name, data}] from the page
+        (data: a data URL for an image, the text itself for a .txt). mode "add" appends
+        to an imported set, "replace" (the default) starts over. dataset_type sets the
+        project's type (a set of photos is usually a style)."""
+        p = self._project(data)
+        if self.runner.state["running"] and self.runner.state["project"] == p["name"]:
+            raise RuntimeError("the cards are locked while a run is in progress")
+        if str(data.get("path") or "").strip():
+            items = ds_project.read_set_folder(data["path"])
+        else:
+            files = data.get("files") or []
+            caps, imgs = {}, []
+            for f in files:
+                name = os.path.basename(str(f.get("name") or ""))
+                stem, ext = os.path.splitext(name)
+                raw = f.get("data") or ""
+                if ext.lower() in ds_project.CAPTION_EXTS:
+                    if stem.lower() not in caps or ext.lower() == ".txt":
+                        caps[stem.lower()] = raw
+                elif ext.lower() in ds_project.IMPORT_EXTS:
+                    if raw.startswith("data:") and "," in raw[:80]:
+                        raw = raw.split(",", 1)[1]
+                    imgs.append((name, base64.b64decode(raw)))
+            imgs.sort(key=lambda x: x[0].lower())
+            items = [(n, b, caps.get(os.path.splitext(n)[0].lower())) for n, b in imgs]
+            if not items:
+                raise ValueError("no image among the files (png, jpg, webp, bmp)")
+        p, msg = ds_project.import_set(p, items, mode="add" if data.get("mode") == "add" else "replace",
+                                       dataset_type=data.get("dataset_type"))
+        return {"project": p, "message": msg}
+
     def op_reference_edit(self, data):
         """{name, action: remove | main | clear, index}: one photo of the set."""
         p = self._project(data)
@@ -387,7 +420,8 @@ class Studio:
                                  force=bool(data.get("force")), only=only,
                                  engine_name=data.get("engine") or None,
                                  seed=data.get("seed"),
-                                 swap_engine=bool(data.get("swap_engine")))
+                                 swap_engine=bool(data.get("swap_engine")),
+                                 remake=data.get("remake") or None)
 
     def op_cancel(self, data):
         return {"cancelled": self.runner.cancel()}

@@ -424,6 +424,8 @@ def _rebuild_cards(p):
     """Cards follow the prompt list: an existing card keeps its renders when its
     prompt text is unchanged, a changed line resets the card to pending (the render
     no longer matches its prompt), extra cards are dropped."""
+    if p.get("imported"):
+        return                       # an imported set: its cards are the images
     old = {c["index"]: c for c in p.get("cards") or []}
     cards = []
     for i, prompt in enumerate(p["settings"].get("prompts") or [], start=1):
@@ -445,6 +447,10 @@ def update_settings(p, new):
     lines; editing 'prompts' directly wins over 'promptset'."""
     s = p["settings"]
     old_type = s.get("dataset_type") or "character"
+    if p.get("imported") and ("prompts" in new or "promptset" in new):
+        # the lines of an imported set are its captions as they came: a prompt set
+        # would have nothing to render (every card is an image already)
+        new = {k: v for k, v in new.items() if k not in ("prompts", "promptset")}
     # Picking a prompt set ALWAYS reloads its lines (even under the same name: the
     # lines may have been edited by hand since, which is exactly when the user picks
     # the set again to get them back, 2026-10-29).
@@ -806,11 +812,29 @@ def _gen_size(ref_path, s):
     return max(256, int(round(rw * k / 16)) * 16), max(256, int(round(rh * k / 16)) * 16)
 
 
+# Remake of one card from its own image (Runner._remake_card)
+REMAKE_MODES = ("bigger", "style")
+REMAKE_BIGGER = ("the same image, identical composition, subject, framing, pose, light and "
+                 "tones, nothing added or removed; sharper and more detailed, at a higher "
+                 "resolution")
+
+
+def _scaled_size(path, long_side):
+    """The image's shape with its long side at long_side, 16 px steps (never under 256)."""
+    from PIL import Image
+    with Image.open(path) as im:
+        w, h = im.size
+    r = float(long_side) / max(w, h)
+    return (max(256, int(round(w * r / 16)) * 16), max(256, int(round(h * r / 16)) * 16))
+
+
 def cards_to_render(p, force=False, only=None):
     out = []
     for c in p["cards"]:
         if only is not None and c["index"] not in only:
             continue
+        if c.get("imported"):
+            continue                 # an imported image is never rendered again
         if force or c.get("status") in ("pending", "rejected", "failed"):
             out.append(c)
     return out
@@ -844,6 +868,7 @@ class Runner:
         self.lock = threading.Lock()
         self.thread = None
         self.cancel_flag = False
+        self._remake = None
         self.state = {"running": False, "project": None, "done": 0, "total": 0,
                       "current": None, "text": "", "ok": None, "error": "",
                       "started": None, "finished": None, "log": []}
@@ -867,7 +892,7 @@ class Runner:
         return False
 
     def start(self, name, engines, ollama_cfg, force=False, only=None, engine_name=None,
-              seed=None, swap_engine=False):
+              seed=None, swap_engine=False, remake=None):
         """force on the WHOLE project (only=None) renders every card from scratch: its
         earlier tries are deleted. force on some cards (only=...) is the Re-roll: the
         card gets more tries and keeps the earlier ones, but only those rendered with
@@ -881,7 +906,22 @@ class Runner:
             p = load(name)
             if not p.get("reference"):
                 return {"ok": False, "error": "set a reference photo first"}
-            todo = cards_to_render(p, force=force, only=only)
+            if remake:
+                # one card made again from ITS OWN image (remake_modes), imported or not
+                if not only or len(only) != 1:
+                    return {"ok": False, "error": "a remake is for one card"}
+                remake = dict(remake)
+                if remake.get("mode") not in REMAKE_MODES:
+                    return {"ok": False, "error": f"remake mode: {', '.join(REMAKE_MODES)}"}
+                if remake["mode"] == "style" and not str(remake.get("prompt") or "").strip():
+                    return {"ok": False, "error": "a new image in the card's style needs a line "
+                                                  "saying what it shows"}
+                todo = [c for c in p["cards"] if c["index"] in only and c.get("file")]
+                if not todo:
+                    return {"ok": False, "error": "this card has no image to start from"}
+            else:
+                todo = cards_to_render(p, force=force, only=only)
+            self._remake = remake or None
             if not todo:
                 return {"ok": True, "started": False,
                         "message": "nothing to render: every card is done "
@@ -986,7 +1026,10 @@ class Runner:
                     self._say(f"cancelled after {n - 1} card(s)")
                     break
                 self.state["current"] = card["index"]
-                self._render_card(engine, p, card, ref, d, s, ollama_cfg, fresh, base_seed)
+                if self._remake:
+                    self._remake_card(engine, p, card, d, s, ollama_cfg, caps, base_seed)
+                else:
+                    self._render_card(engine, p, card, ref, d, s, ollama_cfg, fresh, base_seed)
                 save(p)
                 self.state["done"] = n
                 if self._copy_stop:
@@ -1095,6 +1138,93 @@ class Runner:
         if r2.get("ok"):
             self._say(f"card {idx:03d}: rendered after the restart")
         return r2
+
+    def _remake_card(self, engine, p, card, d, s, ollama_cfg, caps, base_seed=None):
+        """A card made again from its own image, not from the project's photos
+        (2026-12-13, asked for imported sets): "bigger" renders the same picture at the
+        project's size (an imported image too small for training), "style" a new
+        picture of the given line in the image's style. The new render is a new try
+        and becomes the card's image; the earlier ones stay in the try menu."""
+        idx = card["index"]
+        mode = self._remake["mode"]
+        first = (card.get("tries") or [{}])[0].get("file") if card.get("imported") else None
+        src = os.path.join(d, first or card["file"])
+        sup = caps.get("supports") or {}
+        seed = base_seed if base_seed is not None else random.randint(0, 2 ** 31 - 1)
+        long_side = max(int(s.get("width") or 1024), int(s.get("height") or 1024))
+        w, h = _scaled_size(src, long_side)
+        line = " ".join(str(self._remake.get("prompt") or "").split())
+        if mode == "bigger":
+            prompt = REMAKE_BIGGER
+            spec = {"prompt": prompt, "input": src, "refs": [src], "seed": seed,
+                    "width": w, "height": h}
+        else:
+            prompt = line.rstrip(" .,")
+            if TYPE_GUIDE.get(s.get("dataset_type")):
+                prompt = f"{prompt}. {TYPE_GUIDE[s['dataset_type']]}"
+            if "gen" in (caps.get("ops") or []) and sup.get("refs"):
+                spec = {"prompt": prompt, "refs": [src], "seed": seed, "width": w, "height": h}
+            else:
+                self._say(f"card {idx:03d}: {caps.get('tool') or engine.name} cannot generate "
+                          f"from a reference image: the new image is an edit of this one")
+                spec = {"prompt": prompt, "input": src, "refs": [src], "seed": seed,
+                        "width": w, "height": h}
+        spec["out_dir"] = os.path.join(d, "cards")
+        for k in ("steps",):
+            if s.get(k):
+                spec[k] = int(s[k])
+        if (s.get("model") or "").strip():
+            spec["model"] = s["model"].strip()
+        if s.get("guidance") is not None:
+            spec["guidance"] = float(s["guidance"])
+        self._say(f"card {idx:03d}: remake '{mode}' from its own image at {w}x{h} (seed {seed})")
+        t0 = time.time()
+        r = _call(engine, spec)
+        if not r.get("ok") and _CUDA_ERR.search(r.get("error") or ""):
+            r = self._gpu_retry(engine, spec, r, idx, ollama_cfg)
+        src_out = (r.get("images") or [None])[0] if r.get("ok") else None
+        if not src_out or not os.path.isfile(src_out):
+            card["error"] = r.get("error") or f"engine returned no image file ({src_out})"
+            card.setdefault("warnings", []).append(f"remake failed: {card['error']}")
+            self._say(f"card {idx:03d}: remake FAILED: {card['error']} (the card keeps its image)")
+            return
+        k = len(card.get("tries") or []) + 1
+        while os.path.exists(os.path.join(d, "cards", f"{idx:03d}_t{k}.png")):
+            k += 1
+        dst_name = f"{idx:03d}_t{k}.png"
+        shutil.move(src_out, os.path.join(d, "cards", dst_name))
+        for ext in (".json", ".txt"):
+            side = os.path.splitext(src_out)[0] + ext
+            if os.path.isfile(side):
+                try:
+                    os.remove(side)
+                except OSError:
+                    pass
+        dst = os.path.join(d, "cards", dst_name)
+        if getattr(self, "_look", None):
+            score, detail = self._look.score(dst)
+        else:
+            score, detail = None, {}
+        detail = dict(detail, remake=mode)
+        if mode == "bigger":
+            caption, line_kept = card.get("caption") or "", card["prompt"]
+        else:
+            cap = ds_captions.caption_for(dst, line, self._ollama_settings(s), ollama_cfg)
+            caption, line_kept = cap["caption"], line
+            if cap.get("warning"):
+                card.setdefault("warnings", []).append(cap["warning"])
+        tr = {"file": f"cards/{dst_name}", "seed": r.get("seed_used", seed), "score": score,
+              "detail": detail, "prompt": prompt, "model": (s.get("model") or "").strip(),
+              "flags": [], "time_s": round(time.time() - t0, 1), "remake": mode,
+              "caption": caption, "line": line_kept}
+        card.setdefault("tries", []).append(tr)
+        card.update({"status": "done", "file": tr["file"], "seed": tr["seed"], "score": score,
+                     "detail": detail, "caption": caption, "prompt": line_kept, "error": ""})
+        if p.get("imported"):
+            s["prompts"] = [c["prompt"] for c in p["cards"]]
+        self._say(f"card {idx:03d}: remade ({mode}), {tr['time_s']} s"
+                  + (f", look {score}" if score is not None else "")
+                  + "; the earlier image stays in the try menu")
 
     def _render_card(self, engine, p, card, ref, d, s, ollama_cfg, fresh=False,
                      base_seed=None):
@@ -1252,6 +1382,132 @@ RUNNER = Runner()
 # ----------------------------------------------------------------------------
 # Card edits and export
 # ----------------------------------------------------------------------------
+# ----------------------------------------------------------------------------
+# Import of an existing set (2026-12-13)
+# ----------------------------------------------------------------------------
+# A set made elsewhere (photos of a style, a dataset from another tool): image files
+# with a caption beside each, the kohya / ai-toolkit pair layout (photo.jpg +
+# photo.txt). Each image becomes a done card, nothing is rendered; the rest of the
+# chain works as on a generated set (captions, re-caption, export, ai-toolkit job,
+# LoRA score). Asked by Mike to train a style from photographs.
+IMPORT_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+CAPTION_EXTS = (".txt", ".caption")
+
+
+def read_set_folder(folder):
+    """[(file name, image bytes, caption or None)] of a folder, by name. A caption is
+    the .txt (or .caption) of the same base name; sub-folders are not read."""
+    folder = str(folder or "").strip().strip('"')
+    if not os.path.isdir(folder):
+        raise FileNotFoundError(f"no such folder: {folder}")
+    names = sorted(os.listdir(folder), key=str.lower)
+    caps = {}
+    for n in names:
+        stem, ext = os.path.splitext(n)
+        if ext.lower() in CAPTION_EXTS and (stem.lower() not in caps or ext.lower() == ".txt"):
+            caps[stem.lower()] = os.path.join(folder, n)
+    out = []
+    for n in names:
+        stem, ext = os.path.splitext(n)
+        if ext.lower() not in IMPORT_EXTS or not os.path.isfile(os.path.join(folder, n)):
+            continue
+        with open(os.path.join(folder, n), "rb") as fh:
+            data = fh.read()
+        cap = None
+        if stem.lower() in caps:
+            with open(caps[stem.lower()], encoding="utf-8-sig", errors="replace") as fh:
+                cap = fh.read()
+        out.append((n, data, cap))
+    if not out:
+        raise ValueError(f"no image in {folder} ({', '.join(IMPORT_EXTS)})")
+    return out
+
+
+def _with_trigger(caption, trigger):
+    t = (trigger or "").strip()
+    if not t or caption.lower().startswith(t.lower()):
+        return caption
+    return f"{t}, {caption}" if caption else t
+
+
+def import_set(p, items, mode="replace", dataset_type=None):
+    """Imports [(name, bytes, caption or None)] as done cards. mode "replace" drops
+    the project's cards (and their files), "add" appends after them. The caption is
+    kept as written, one line, with the project's trigger word in front when it is
+    set and missing. Without reference photos, up to MAX_REFS imported images spread
+    over the set become them: the look score of the LoRA compares against those.
+    Returns (project, message)."""
+    from PIL import Image
+    if p.get("cards") and not p.get("imported") and any(
+            c.get("file") for c in p["cards"]) and mode == "add":
+        raise ValueError("this project has generated cards: import into a new project")
+    imgs = []
+    for name, data, cap in items:
+        try:
+            img = Image.open(io.BytesIO(data))
+            img.load()
+        except Exception as e:
+            raise ValueError(f"{name}: not a readable image ({e})")
+        imgs.append((name, img.convert("RGB"), cap))
+    if not imgs:
+        raise ValueError("no image to import")
+    d = project_dir(p["name"])
+    cdir = os.path.join(d, "cards")
+    os.makedirs(cdir, exist_ok=True)
+    s = p["settings"]
+    if dataset_type in DATASET_TYPES:
+        s["dataset_type"] = dataset_type
+    if mode != "add" or not p.get("imported"):
+        for f in os.listdir(cdir):
+            try:
+                os.remove(os.path.join(cdir, f))
+            except OSError:
+                pass
+        cards = []
+    else:
+        cards = list(p["cards"])
+    start = max([c["index"] for c in cards] or [0]) + 1
+    missing = 0
+    for k, (name, img, cap) in enumerate(imgs):
+        idx = start + k
+        fname = f"cards/{idx:03d}_t1.png"
+        img.save(os.path.join(d, fname), "PNG")
+        text = " ".join((cap or "").split())
+        if not text:
+            missing += 1
+        line = text or os.path.splitext(name)[0]
+        cards.append({"index": idx, "prompt": line, "status": "done", "file": fname,
+                      "seed": None, "score": None, "detail": {"imported_from": name},
+                      "tries": [{"file": fname, "seed": None, "score": None,
+                                 "detail": {"imported_from": name}, "line": line,
+                                 "caption": _with_trigger(text, s.get("trigger_word")) if text else ""}],
+                      "caption": _with_trigger(text, s.get("trigger_word")) if text else "",
+                      "caption_source_used": "imported" if text else "",
+                      "warnings": [], "error": "", "scored": False, "imported": True})
+    p["cards"] = cards
+    s["prompts"] = [c["prompt"] for c in cards]
+    s["promptset"] = ""
+    p["imported"] = {"count": len(cards), "when": time.strftime("%Y-%m-%d %H:%M:%S")}
+    notes = [f"{len(imgs)} image(s) imported" + (f", {len(cards)} in the set" if len(cards) != len(imgs) else "")]
+    if missing:
+        notes.append(f"{missing} without a caption file: use Re-caption (Ollama vision) "
+                     f"before the export")
+    if not refs_of(p):
+        n = min(MAX_REFS, len(cards))
+        pick = [cards[round(i * (len(cards) - 1) / max(1, n - 1))] for i in range(n)] if n > 1 else cards[:1]
+        refs = []
+        for c in pick:
+            r = _ref_name(refs)
+            shutil.copy2(os.path.join(d, c["file"]), os.path.join(d, r))
+            refs.append(r)
+        _store_refs(p, refs)
+        notes.append(f"{len(refs)} of them set as reference photos (the look score of the "
+                     f"LoRA compares against them)")
+    save(p)
+    _log(f"import '{p['name']}': " + "; ".join(notes))
+    return p, "; ".join(notes)
+
+
 def recaption(name, ollama_cfg, progress=None):
     """Writes every kept card's caption again with the project's current caption
     settings (source, trigger word, tag prefix): a dataset rendered with prompt
@@ -1296,6 +1552,13 @@ def update_card(p, index, caption=None, status=None, use_try=None):
         tr = card["tries"][int(use_try)]
         card.update({"file": tr["file"], "seed": tr["seed"], "score": tr["score"],
                      "detail": tr["detail"], "status": "done"})
+        # a remade or imported try brings back its own caption and line
+        if "caption" in tr:
+            card["caption"] = tr["caption"]
+        if tr.get("line"):
+            card["prompt"] = tr["line"]
+            if p.get("imported"):
+                p["settings"]["prompts"] = [c["prompt"] for c in p["cards"]]
     save(p)
     return card
 

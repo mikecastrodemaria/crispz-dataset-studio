@@ -721,3 +721,138 @@ def test_the_look_score_tells_a_palette_apart(tmp_path):
         assert sc.method == "dino"
     else:
         assert sc.method == "pillow" and "weak judge of an object" in said[0]
+
+
+# ---------------------------------------------------------------- import of a set
+def _set_folder(tmp_path, n=6, captions=True):
+    d = tmp_path / "set"
+    d.mkdir()
+    for i in range(n):
+        (d / f"photo{i}.jpg").write_bytes(png_bytes((20 * i, 40, 90)))
+        if captions and i != n - 1:          # the last one has no caption
+            (d / f"photo{i}.txt").write_text(f"a man on a street corner number {i}\n",
+                                             encoding="utf-8")
+    (d / "notes.md").write_text("ignored", encoding="utf-8")
+    return d
+
+
+def test_import_a_folder_makes_done_cards(projects, tmp_path):
+    p = ds_project.create("arb", promptset="style-25")
+    p["settings"]["trigger_word"] = "flshprt"
+    items = ds_project.read_set_folder(str(_set_folder(tmp_path)))
+    assert [n for n, _, _ in items] == [f"photo{i}.jpg" for i in range(6)]
+    p, msg = ds_project.import_set(p, items, dataset_type="style")
+    assert "6 image(s) imported" in msg and "1 without a caption" in msg
+    assert p["settings"]["dataset_type"] == "style" and p["imported"]["count"] == 6
+    c = p["cards"]
+    assert all(x["status"] == "done" and x["imported"] for x in c)
+    assert c[0]["caption"] == "flshprt, a man on a street corner number 0"
+    assert c[5]["caption"] == "" and c[5]["prompt"] == "photo5"
+    d = ds_project.project_dir("arb")
+    assert all(os.path.isfile(os.path.join(d, x["file"])) for x in c)
+    # no reference yet: up to 4 imported images, spread over the set, became them
+    assert len(ds_project.refs_of(p)) == 4
+    # nothing to render, even a rejected one
+    c[1]["status"] = "rejected"
+    assert ds_project.cards_to_render(p) == [] and ds_project.cards_to_render(p, force=True) == []
+
+
+def test_an_imported_set_survives_prompt_changes_and_exports(projects, tmp_path):
+    p = ds_project.create("arb2")
+    p, _ = ds_project.import_set(p, ds_project.read_set_folder(str(_set_folder(tmp_path, 3))))
+    p = ds_project.update_settings(p, {"promptset": "character-25", "prompts": "x\ny",
+                                       "trigger_word": "t"})
+    assert len(p["cards"]) == 3 and all(c["status"] == "done" for c in p["cards"])
+    assert p["settings"]["prompts"][0].startswith("a man on a street corner")
+    r = ds_project.export(p, output_dir=str(tmp_path / "out"))
+    assert r["count"] == 3
+    assert open(os.path.join(r["dir"], "001.txt"), encoding="utf-8").read().startswith(
+        "a man on a street corner number 0")
+
+
+def test_import_add_and_replace(projects, tmp_path):
+    p = ds_project.create("arb3")
+    f = str(_set_folder(tmp_path, 2))
+    p, _ = ds_project.import_set(p, ds_project.read_set_folder(f))
+    p, _ = ds_project.import_set(p, ds_project.read_set_folder(f), mode="add")
+    assert [c["index"] for c in p["cards"]] == [1, 2, 3, 4]
+    p, _ = ds_project.import_set(p, ds_project.read_set_folder(f))
+    assert [c["index"] for c in p["cards"]] == [1, 2]
+    assert sorted(os.listdir(os.path.join(ds_project.project_dir("arb3"), "cards"))) == \
+        ["001_t1.png", "002_t1.png"]
+
+
+def test_import_refuses_a_bad_image_before_touching_anything(projects, tmp_path):
+    p = ds_project.create("arb4")
+    with pytest.raises(ValueError, match="broken.jpg"):
+        ds_project.import_set(p, [("ok.png", png_bytes(), "x"), ("broken.jpg", b"nope", "y")])
+    assert ds_project.load("arb4").get("imported") is None
+    with pytest.raises(FileNotFoundError):
+        ds_project.read_set_folder(str(tmp_path / "nowhere"))
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(ValueError, match="no image"):
+        ds_project.read_set_folder(str(tmp_path / "empty"))
+
+
+def test_a_run_on_an_imported_set_renders_nothing(projects, tmp_path, engines):
+    p = ds_project.create("arb5")
+    ds_project.import_set(p, ds_project.read_set_folder(str(_set_folder(tmp_path, 2))))
+    r = ds_project.RUNNER.start("arb5", engines, {})
+    assert r["ok"] and r["started"] is False
+
+
+# ---------------------------------------------------------------- remake from a card's own image
+def _imported(tmp_path, name):
+    p = ds_project.create(name)
+    p["settings"].update({"trigger_word": "flshprt", "dataset_type": "style",
+                          "width": 512, "height": 512})
+    ds_project.save(p)
+    p, _ = ds_project.import_set(p, ds_project.read_set_folder(str(_set_folder(tmp_path, 3))))
+    return p
+
+
+def test_remake_bigger_uses_the_cards_own_image(projects, tmp_path, engines):
+    p = _imported(tmp_path, "rmk")
+    r = ds_project.RUNNER.start("rmk", engines, {}, only={2}, remake={"mode": "bigger"})
+    assert r["ok"] and r["started"]
+    ds_project.RUNNER.wait(30)
+    st = ds_project.RUNNER.status()
+    assert st["ok"], st
+    c = ds_project.load("rmk")["cards"][1]
+    assert len(c["tries"]) == 2 and c["file"] == c["tries"][1]["file"] != c["tries"][0]["file"]
+    assert c["tries"][1]["remake"] == "bigger"
+    assert c["caption"] == "flshprt, a man on a street corner number 1"   # same content
+    assert any("remake 'bigger' from its own image at 512x512" in l for l in st["log"])
+    # the other cards are untouched
+    assert all(len(x["tries"]) == 1 for x in ds_project.load("rmk")["cards"] if x["index"] != 2)
+
+
+def test_remake_in_its_style_takes_a_new_line_and_the_try_menu_goes_back(projects, tmp_path,
+                                                                         engines):
+    p = _imported(tmp_path, "rmk2")
+    n0 = len(fake_engine.STATE.get("gens") or [])
+    r = ds_project.RUNNER.start("rmk2", engines, {}, only={1},
+                                remake={"mode": "style", "prompt": "two children on a lawn"})
+    assert r["ok"]
+    ds_project.RUNNER.wait(30)
+    assert ds_project.RUNNER.status()["ok"]
+    spec = fake_engine.STATE["gens"][n0]
+    d = ds_project.project_dir("rmk2")
+    assert spec["refs"] == [os.path.join(d, "cards", "001_t1.png")]   # its own image only
+    p = ds_project.load("rmk2")
+    c = p["cards"][0]
+    assert c["prompt"] == "two children on a lawn"
+    assert c["caption"].startswith("flshprt") and "two children" in c["caption"]
+    assert p["settings"]["prompts"][0] == "two children on a lawn"
+    # back to the imported image: its caption and line come back with it
+    c = ds_project.update_card(p, 1, use_try=0)
+    assert c["caption"] == "flshprt, a man on a street corner number 0"
+    assert ds_project.load("rmk2")["settings"]["prompts"][0].startswith("a man on a street")
+
+
+def test_remake_refusals(projects, tmp_path, engines):
+    _imported(tmp_path, "rmk3")
+    R = ds_project.RUNNER
+    assert "needs a line" in R.start("rmk3", engines, {}, only={1}, remake={"mode": "style"})["error"]
+    assert "one card" in R.start("rmk3", engines, {}, only={1, 2}, remake={"mode": "bigger"})["error"]
+    assert "remake mode" in R.start("rmk3", engines, {}, only={1}, remake={"mode": "x"})["error"]
