@@ -447,6 +447,8 @@ def update_settings(p, new):
     lines; editing 'prompts' directly wins over 'promptset'."""
     s = p["settings"]
     old_type = s.get("dataset_type") or "character"
+    if p.get("imported") and "trigger_word" in new:
+        swap_trigger(p, s.get("trigger_word") or "", str(new.get("trigger_word") or ""))
     if p.get("imported") and ("prompts" in new or "promptset" in new):
         # the lines of an imported set are its captions as they came: a prompt set
         # would have nothing to render (every card is an image already)
@@ -819,6 +821,36 @@ REMAKE_BIGGER = ("the same image, identical composition, subject, framing, pose,
                  "resolution")
 
 
+def _remake_source(p, card):
+    """The image a remake starts from: an imported card's original (its first try),
+    else the card's current image."""
+    first = (card.get("tries") or [{}])[0].get("file") if card.get("imported") else None
+    return os.path.join(project_dir(p["name"]), first or card["file"])
+
+
+def normalize_todo(p, only_small=True):
+    """The cards Normalize redoes: every done card with an image, or only those whose
+    source image has its long side under the project's (max of width and height)."""
+    from PIL import Image
+    target = max(int(p["settings"].get("width") or 1024), int(p["settings"].get("height") or 1024))
+    out = []
+    for c in p["cards"]:
+        if c.get("status") != "done" or not c.get("file"):
+            continue
+        src = _remake_source(p, c)
+        if not os.path.isfile(src):
+            continue
+        if only_small:
+            try:
+                with Image.open(src) as im:
+                    if max(im.size) >= target:
+                        continue
+            except Exception:
+                continue
+        out.append(c)
+    return out
+
+
 def _scaled_size(path, long_side):
     """The image's shape with its long side at long_side, 16 px steps (never under 256)."""
     from PIL import Image
@@ -869,6 +901,7 @@ class Runner:
         self.thread = None
         self.cancel_flag = False
         self._remake = None
+        self._say_later = None
         self.state = {"running": False, "project": None, "done": 0, "total": 0,
                       "current": None, "text": "", "ok": None, "error": "",
                       "started": None, "finished": None, "log": []}
@@ -908,17 +941,30 @@ class Runner:
                 return {"ok": False, "error": "set a reference photo first"}
             if remake:
                 # one card made again from ITS OWN image (remake_modes), imported or not
-                if not only or len(only) != 1:
-                    return {"ok": False, "error": "a remake is for one card"}
                 remake = dict(remake)
                 if remake.get("mode") not in REMAKE_MODES:
                     return {"ok": False, "error": f"remake mode: {', '.join(REMAKE_MODES)}"}
+                if remake.get("batch") and remake["mode"] == "bigger":
+                    # Normalize set: every card with an image, the small ones only by
+                    # default (an image already at the project's size is not redone)
+                    todo = normalize_todo(p, only_small=remake.get("only_small", True))
+                    if not todo:
+                        return {"ok": True, "started": False,
+                                "message": "nothing to normalize: every image is already at "
+                                           "the project's size (untick 'only the small ones' "
+                                           "to redo them all)"}
+                    only = {c["index"] for c in todo}
+                if not only or (len(only) != 1 and not remake.get("batch")):
+                    return {"ok": False, "error": "a remake is for one card"}
                 if remake["mode"] == "style" and not str(remake.get("prompt") or "").strip():
                     return {"ok": False, "error": "a new image in the card's style needs a line "
                                                   "saying what it shows"}
                 todo = [c for c in p["cards"] if c["index"] in only and c.get("file")]
                 if not todo:
                     return {"ok": False, "error": "this card has no image to start from"}
+                if remake.get("batch"):
+                    self._say_later = (f"normalize: {len(todo)} image(s) redone at the "
+                                       f"project's size from their own image")
             else:
                 todo = cards_to_render(p, force=force, only=only)
             self._remake = remake or None
@@ -968,7 +1014,14 @@ class Runner:
             if not is_character(p) and st.get("make_mode", "auto") == "auto" and not self._gen:
                 self._say(f"{caps.get('tool') or engine.name} cannot generate from reference "
                           f"images (gen with refs): every card is an edit of the main photo")
-            if not sup.get("edit", True) and not self._gen:
+            if self._remake and self._remake.get("mode") == "bigger" and not sup.get("edit", True):
+                raise RuntimeError(f"{caps.get('tool') or engine.name} cannot edit an image: "
+                                   f"'Bigger' and Normalize need an engine that edits (klein, "
+                                   f"flux3, qwen-edit...)")
+            if getattr(self, "_say_later", None):
+                self._say(self._say_later)
+                self._say_later = None
+            if not sup.get("edit", True) and not self._gen and not self._remake:
                 raise RuntimeError(f"{caps.get('tool')} does not support the edit op: it is text "
                                    f"to image only and cannot render dataset cards. Render "
                                    f"with an engine that edits (klein, flux3, qwen-edit), or "
@@ -1037,7 +1090,7 @@ class Runner:
                 # The same engine error card after card: stop instead of walking the
                 # whole set (2026-11-17: a clone of a qwen-edit project kept its Lightning
                 # speed mode, MiniMax refused all 25 cards with the same KeyError).
-                if card.get("status") == "failed":
+                if card.get("status") == "failed" or (self._remake and card.get("error")):
                     self._fail_streak.append(card.get("error") or "")
                 else:
                     self._fail_streak = []
@@ -1147,8 +1200,7 @@ class Runner:
         and becomes the card's image; the earlier ones stay in the try menu."""
         idx = card["index"]
         mode = self._remake["mode"]
-        first = (card.get("tries") or [{}])[0].get("file") if card.get("imported") else None
-        src = os.path.join(d, first or card["file"])
+        src = _remake_source(p, card)
         sup = caps.get("supports") or {}
         seed = base_seed if base_seed is not None else random.randint(0, 2 ** 31 - 1)
         long_side = max(int(s.get("width") or 1024), int(s.get("height") or 1024))
@@ -1428,6 +1480,76 @@ def _with_trigger(caption, trigger):
     if not t or caption.lower().startswith(t.lower()):
         return caption
     return f"{t}, {caption}" if caption else t
+
+
+def _caption_trigger(caption, old, new):
+    c = caption or ""
+    o, n = (old or "").strip(), (new or "").strip()
+    if o and c.lower().startswith(o.lower()):
+        c = c[len(o):].lstrip(" ,")
+    elif n and c.lower().startswith(n.lower()):
+        return c
+    return _with_trigger(c, n) if c else c
+
+
+def swap_trigger(p, old, new):
+    """On an imported set the captions came from files: a new trigger word replaces the
+    old one in front of each (or goes in front), in the tries too. Returns the count
+    of captions changed. (2026-12-13: the word set after the import never reached the
+    35 captions of an imported set.)"""
+    if (old or "").strip() == (new or "").strip():
+        return 0
+    n = 0
+    for c in p.get("cards") or []:
+        for holder in [c] + list(c.get("tries") or []):
+            if holder.get("caption"):
+                v = _caption_trigger(holder["caption"], old, new)
+                if v != holder["caption"]:
+                    holder["caption"] = v
+                    n += holder is c
+    _log(f"trigger word '{old}' -> '{new}': {n} caption(s) updated")
+    return n
+
+
+def strip_captions(p, phrases):
+    """Removes each phrase (case-insensitive, whole words) from every caption, the
+    trigger word kept in front; the punctuation left behind is tidied and the first
+    letter after the trigger capitalised. Returns the count of captions changed.
+    A style's captions should describe the scene, not the style: "a black and white
+    photograph of" puts the style on those words instead of the trigger."""
+    if isinstance(phrases, str):
+        phrases = re.split(r"[;\n]+", phrases)
+    phrases = sorted({" ".join(x.split()) for x in phrases if x and x.strip()}, key=len, reverse=True)
+    if not phrases:
+        raise ValueError("no phrase to remove")
+    pats = [re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, ph.split())) + r"(?!\w)", re.I)
+            for ph in phrases]
+    trig = (p["settings"].get("trigger_word") or "").strip()
+    n = 0
+    for c in p.get("cards") or []:
+        for holder in [c] + list(c.get("tries") or []):
+            cap = holder.get("caption") or ""
+            if not cap:
+                continue
+            head = ""
+            if trig and cap.lower().startswith(trig.lower()):
+                head, cap = cap[:len(trig)], cap[len(trig):].lstrip(" ,")
+            body = cap
+            for pat in pats:
+                body = pat.sub("", body)
+            body = re.sub(r"\s+([,.;:])", r"\1", body)
+            body = re.sub(r"([,;:])(\s*[,;:.])+", r"\1", body)
+            body = re.sub(r"\s{2,}", " ", body).strip(" ,;:")
+            body = re.sub(r"^(?:of|a|an|the|is|with)\s+(?=(?:a|an|the)\b)", "", body, flags=re.I)
+            if body:
+                body = body[0].upper() + body[1:]
+            v = f"{head}, {body}" if head and body else (head or body)
+            if v != holder.get("caption"):
+                holder["caption"] = v
+                n += holder is c
+    save(p)
+    _log(f"captions: {', '.join(repr(x) for x in phrases)} removed, {n} caption(s) changed")
+    return n
 
 
 def import_set(p, items, mode="replace", dataset_type=None):

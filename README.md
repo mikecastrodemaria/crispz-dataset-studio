@@ -270,6 +270,18 @@ which is then the only reference (not the project's photos):
 The new render becomes a try and the card's image; the earlier one stays in the try
 menu, and picking it back restores its caption.
 
+**Normalize set** (top bar) runs Bigger on every card, the images whose long side is
+under the project's size only (or all of them, asked), one after the other with the
+run's progress, Cancel and failure stop; the source is always the imported original.
+It needs an engine that edits. It evens out the sizes, but the engine re-interprets
+each image: for a style, training on the originals is often better.
+
+On an imported set the trigger word follows its setting: a new word replaces the old
+one in front of every caption. **Remove from captions** (Captions box) takes phrases
+split by `;` and removes them from every caption (any case, whole words), the trigger
+word kept in front: "a black and white photograph of; grainy; vintage" leaves captions
+that describe the scene, so the style goes to the trigger word.
+
 For a style, pick the type "Style" before importing (content_or_style style, rank 32),
 use a neutral trigger word, and prefer captions that describe the scene rather than
 the style itself.
