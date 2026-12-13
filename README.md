@@ -258,6 +258,18 @@ server) or choose it in the browser, then Import.
 - "add to the imported set" appends, otherwise an import starts the set over;
 - the rest of the chain works as usual: export, ai-toolkit job, LoRA score.
 
+Each card with an image (imported or rendered) can be made again from ITS OWN image,
+which is then the only reference (not the project's photos):
+
+- **Bigger**: the same picture rendered at the project's size (long side = the larger
+  of width and height), for an image too small to train on; the caption stays;
+- **New in its style**: you type what the new image shows, the engine makes it in the
+  style of that card's image (gen with refs when the engine can, else an edit); the
+  caption is written for the new image.
+
+The new render becomes a try and the card's image; the earlier one stays in the try
+menu, and picking it back restores its caption.
+
 For a style, pick the type "Style" before importing (content_or_style style, rank 32),
 use a neutral trigger word, and prefer captions that describe the scene rather than
 the style itself.

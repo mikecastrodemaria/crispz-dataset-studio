@@ -420,7 +420,8 @@ class Studio:
                                  force=bool(data.get("force")), only=only,
                                  engine_name=data.get("engine") or None,
                                  seed=data.get("seed"),
-                                 swap_engine=bool(data.get("swap_engine")))
+                                 swap_engine=bool(data.get("swap_engine")),
+                                 remake=data.get("remake") or None)
 
     def op_cancel(self, data):
         return {"cancelled": self.runner.cancel()}

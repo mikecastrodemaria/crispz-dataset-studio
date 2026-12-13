@@ -755,7 +755,7 @@ function renderCards(current){if(!P)return;renderDoneBar();const el=$('cards');e
       <textarea data-cap="${c.index}" placeholder="caption">${esc(c.caption||'')}</textarea>
       ${(c.warnings||[]).map(w=>`<div class="warn">${esc(w)}</div>`).join('')}${(SIMILAR[c.index]||[]).map(x=>`<div class="simw">${x.identical?'same image as':'too close to'} <a data-cmp="${c.index}:${x.other}">${String(x.other).padStart(3,'0')}</a>${x.identical?'':' ('+x.distance+')'}</div>`).join('')}${c.error?`<div class="err">${esc(c.error)}</div>`:''}
       <div class="btns">${c.status==='rejected'?`<button data-act="restore" data-i="${c.index}">Restore</button>`:`<button data-act="reject" data-i="${c.index}" ${c.file?'':'disabled'}>Reject</button>`}
-      ${c.imported?'':`<button data-act="reroll" data-i="${c.index}">Re-roll</button>`}${c.tries.length>1?`<select data-try="${c.index}">${c.tries.map((t,i)=>`<option value="${i}" ${t.file===c.file?'selected':''}>try ${i+1}: ${t.score}</option>`).join('')}</select>`:''}</div></div>`;
+      ${c.imported?'':`<button data-act="reroll" data-i="${c.index}">Re-roll</button>`}${c.file?`<button data-act="bigger" data-i="${c.index}" title="Render this same image again at the project's size (an image too small for training). The new render becomes a try, the earlier image stays in the menu">Bigger</button><button data-act="restyle" data-i="${c.index}" title="A new image in THIS image's style (it is the only reference, not the project's photos): you type what it shows">New in its style</button>`:''}${c.tries.length>1?`<select data-try="${c.index}">${c.tries.map((t,i)=>`<option value="${i}" ${t.file===c.file?'selected':''}>try ${i+1}: ${t.score}</option>`).join('')}</select>`:''}</div></div>`;
     el.appendChild(d);});}
 // ---------- zoom viewer ----------
 // Prev / Next walk the rendered cards only (a pending card has no image); the arrow
@@ -823,8 +823,14 @@ $('cards').addEventListener('click',async ev=>{const cl=ev.target.closest('a[dat
   if(!b)return;const i=+b.dataset.i;let r;
   if(b.dataset.act==='reject')r=await api('card_update',{name:P.name,index:i,status:'rejected'});
   else if(b.dataset.act==='restore')r=await api('card_update',{name:P.name,index:i,status:'done'});
+  else if(b.dataset.act==='bigger'||b.dataset.act==='restyle'){const c=P.cards.find(x=>x.index===i);let line='';
+    if(b.dataset.act==='restyle'){const trig=($('trigger').value||'').trim();let cur=(c&&c.caption)||'';if(trig&&cur.toLowerCase().startsWith(trig.toLowerCase()))cur=cur.slice(trig.length).replace(/^[,\s]+/,'');
+      line=window.prompt('What the new image shows (its style comes from this card\'s image):',cur);if(line===null||!line.trim())return;}
+    const sw=askSwap($('engSel').value);if(sw===null)return;
+    r=await api('run',{name:P.name,only:[i],remake:{mode:b.dataset.act==='bigger'?'bigger':'style',prompt:line},engine:$('engSel').value||undefined,swap_engine:sw});
+    if(r.ok&&r.started){say('remaking card '+i);poll();return;}}
   else if(b.dataset.act==='reroll'){const sw=askSwap($('engSel').value);if(sw===null)return;r=await api('run',{name:P.name,only:[i],force:true,engine:$('engSel').value||undefined,swap_engine:sw});if(r.ok&&r.started){say('re-rolling card '+i);poll();}}
-  if(r&&!r.ok)say(r.error,'err');if(b.dataset.act!=='reroll'){await openProject(P.name);}});
+  if(r&&!r.ok)say(r.error,'err');if(!['reroll','bigger','restyle'].includes(b.dataset.act)){await openProject(P.name);}});
 $('cards').addEventListener('change',async ev=>{const t=ev.target;
   JUST_LOT=null;
   if(t.dataset.cap){const r=await api('card_update',{name:P.name,index:+t.dataset.cap,caption:t.value});if(!r.ok)say(r.error,'err');}

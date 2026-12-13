@@ -799,3 +799,60 @@ def test_a_run_on_an_imported_set_renders_nothing(projects, tmp_path, engines):
     ds_project.import_set(p, ds_project.read_set_folder(str(_set_folder(tmp_path, 2))))
     r = ds_project.RUNNER.start("arb5", engines, {})
     assert r["ok"] and r["started"] is False
+
+
+# ---------------------------------------------------------------- remake from a card's own image
+def _imported(tmp_path, name):
+    p = ds_project.create(name)
+    p["settings"].update({"trigger_word": "flshprt", "dataset_type": "style",
+                          "width": 512, "height": 512})
+    ds_project.save(p)
+    p, _ = ds_project.import_set(p, ds_project.read_set_folder(str(_set_folder(tmp_path, 3))))
+    return p
+
+
+def test_remake_bigger_uses_the_cards_own_image(projects, tmp_path, engines):
+    p = _imported(tmp_path, "rmk")
+    r = ds_project.RUNNER.start("rmk", engines, {}, only={2}, remake={"mode": "bigger"})
+    assert r["ok"] and r["started"]
+    ds_project.RUNNER.wait(30)
+    st = ds_project.RUNNER.status()
+    assert st["ok"], st
+    c = ds_project.load("rmk")["cards"][1]
+    assert len(c["tries"]) == 2 and c["file"] == c["tries"][1]["file"] != c["tries"][0]["file"]
+    assert c["tries"][1]["remake"] == "bigger"
+    assert c["caption"] == "flshprt, a man on a street corner number 1"   # same content
+    assert any("remake 'bigger' from its own image at 512x512" in l for l in st["log"])
+    # the other cards are untouched
+    assert all(len(x["tries"]) == 1 for x in ds_project.load("rmk")["cards"] if x["index"] != 2)
+
+
+def test_remake_in_its_style_takes_a_new_line_and_the_try_menu_goes_back(projects, tmp_path,
+                                                                         engines):
+    p = _imported(tmp_path, "rmk2")
+    n0 = len(fake_engine.STATE.get("gens") or [])
+    r = ds_project.RUNNER.start("rmk2", engines, {}, only={1},
+                                remake={"mode": "style", "prompt": "two children on a lawn"})
+    assert r["ok"]
+    ds_project.RUNNER.wait(30)
+    assert ds_project.RUNNER.status()["ok"]
+    spec = fake_engine.STATE["gens"][n0]
+    d = ds_project.project_dir("rmk2")
+    assert spec["refs"] == [os.path.join(d, "cards", "001_t1.png")]   # its own image only
+    p = ds_project.load("rmk2")
+    c = p["cards"][0]
+    assert c["prompt"] == "two children on a lawn"
+    assert c["caption"].startswith("flshprt") and "two children" in c["caption"]
+    assert p["settings"]["prompts"][0] == "two children on a lawn"
+    # back to the imported image: its caption and line come back with it
+    c = ds_project.update_card(p, 1, use_try=0)
+    assert c["caption"] == "flshprt, a man on a street corner number 0"
+    assert ds_project.load("rmk2")["settings"]["prompts"][0].startswith("a man on a street")
+
+
+def test_remake_refusals(projects, tmp_path, engines):
+    _imported(tmp_path, "rmk3")
+    R = ds_project.RUNNER
+    assert "needs a line" in R.start("rmk3", engines, {}, only={1}, remake={"mode": "style"})["error"]
+    assert "one card" in R.start("rmk3", engines, {}, only={1, 2}, remake={"mode": "bigger"})["error"]
+    assert "remake mode" in R.start("rmk3", engines, {}, only={1}, remake={"mode": "x"})["error"]
