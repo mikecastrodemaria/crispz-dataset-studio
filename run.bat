@@ -25,4 +25,6 @@ if errorlevel 1 (
   exit /b 1
 )
 !RUNPY! ds_server.py %*
+REM An older instance still running (or a crash): keep the window open to read why.
+if errorlevel 1 pause
 endlocal

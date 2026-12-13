@@ -265,3 +265,37 @@ def test_several_reference_photos_over_http(studio, tmp_path):
     assert not r["ok"] and "no reference photo #8" in r["error"]
     r = post(studio, "projects")
     assert [x for x in r["projects"] if x["name"] == "refs"][0]["references"] == 3
+
+
+def test_ping_reports_the_code_stamp(studio):
+    st, _, body = get(studio, "/api/ping")
+    j = json.loads(body)
+    assert j["version"] == ds_server.APP_VERSION and j["code"] == ds_server.CODE_STAMP
+
+
+def test_stale_reason_spots_an_older_instance():
+    sr = ds_server.stale_reason
+    # same version, same code: it is this code, just open it
+    assert sr({"version": "0.2.0", "code": 100}, version="0.2.0", stamp=100) is None
+    # another version
+    assert "0.1.0 is running" in sr({"version": "0.1.0", "code": 100}, version="0.2.0", stamp=100)
+    # a git pull under the same version: the code on disk is newer than the instance
+    assert "git pull" in sr({"version": "0.2.0", "code": 90}, version="0.2.0", stamp=100)
+    # an instance from before the stamp existed
+    assert "predates" in sr({"version": "0.2.0"}, version="0.2.0", stamp=100)
+
+
+def test_main_refuses_to_reuse_an_older_instance(monkeypatch):
+    opened = []
+    monkeypatch.setattr(ds_server, "load_config", lambda: {"port": 8780})
+    monkeypatch.setattr(ds_server.webbrowser, "open", opened.append)
+    monkeypatch.setattr(ds_server, "serve", lambda *a, **k: pytest.fail("must not serve"))
+    monkeypatch.setattr(ds_server, "already_running",
+                        lambda port: {"tool": "crispz-dataset-studio",
+                                      "version": ds_server.APP_VERSION, "code": 0})
+    assert ds_server.main([]) == 1 and opened == []
+    monkeypatch.setattr(ds_server, "already_running",
+                        lambda port: {"tool": "crispz-dataset-studio",
+                                      "version": ds_server.APP_VERSION,
+                                      "code": ds_server._code_stamp()})
+    assert ds_server.main([]) == 0 and opened == ["http://127.0.0.1:8780"]
