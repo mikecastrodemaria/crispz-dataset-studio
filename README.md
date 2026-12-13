@@ -196,7 +196,7 @@ The model loads at the first image, so the first card of a session is slow.
 ## Install and run
 
 Server: Python stdlib. Dependency: Pillow. Dataset Studio runs in its own `.venv`:
-`run.bat` (`run.sh`) makes it on the first start through `install.bat auto`
+`run.bat` (`run.ps1`, `run.sh`) makes it on the first start through `install.bat auto`
 (Python 3.13 to 3.10), then uses it every time. It never installs anything in an
 engine's venv; an engine's venv is used only when the `.venv` cannot be made, with a
 WARNING (until 2026-12-12 it borrowed `../crispz-klein/.venv` silently, so what the
@@ -209,9 +209,13 @@ says which Python runs and whether the look score has DINOv2.
 
 ```bash
 run.bat                 # http://127.0.0.1:8780
+.\run.ps1               # the same from PowerShell (arguments go to ds_server.py)
 install.bat look        # add DINOv2 to the .venv
 python ds_server.py --port 8780 --no-browser
 ```
+
+If PowerShell refuses scripts ("running scripts is disabled on this system"):
+`powershell -ExecutionPolicy Bypass -File .\run.ps1`.
 
 Tests (CPU, a fake engine, no model): `python -m pytest tests -q`.
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `run.ps1`: the PowerShell launcher, the same steps as `run.bat` (own .venv made by
+  `install.bat auto`, Pillow check, arguments to ds_server.py, window kept open on an
+  error).
 - New in its style sends up to 3 other images of the set as references with the card's
   own ("Style refs", default 2, within the engine's max_refs). Re-caption on each
   card: its caption from its image by the vision model, type rules, trigger in front.

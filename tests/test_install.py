@@ -8,7 +8,7 @@ import pytest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-pytestmark = pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"),
+needs_bash = pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"),
                                 reason="the .sh scripts; the .bat twins follow the same steps")
 
 
@@ -22,6 +22,7 @@ def _app(tmp_path):
     return tmp_path
 
 
+@needs_bash
 def test_run_makes_its_own_venv_and_runs_in_it(tmp_path):
     app = _app(tmp_path)
     # Pillow is needed by run.sh's check: the test venv borrows it from the system
@@ -53,3 +54,16 @@ def test_the_banner_names_a_borrowed_interpreter_and_the_look_score(monkeypatch)
     b = ds_term.banner("1", "http://x", [], None, 0, python=own, look=ds_look.status_text())
     assert "look score" in b
     assert ds_look.status_text().startswith("DINOv2") == ds_look.dino_installed()
+
+
+def test_run_ps1_follows_run_bat():
+    """No PowerShell on the CI box: the script is read, not run. It must take the
+    same steps as run.bat, stay ASCII (Windows PowerShell 5 reads a BOM-less file as
+    ANSI) and pass its arguments on."""
+    raw = open(os.path.join(HERE, "run.ps1"), "rb").read()
+    assert all(b < 128 for b in raw)
+    src = raw.decode("ascii")
+    for needed in ("$PSScriptRoot", "install.bat`\" auto", r".venv\Scripts\python.exe",
+                   "import PIL", "ds_server.py @args", "PYTHONUTF8", "crispz-klein",
+                   "Read-Host", "exit $code"):
+        assert needed in src, needed
